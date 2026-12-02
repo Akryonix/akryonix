@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/bot-ia/" />
+  <Folder Name="/bot-ia/Core.Tests/">
+    <Project Path="bot-ia/Core.Tests/Akryonix.BotIa.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/bot-ia/Core/">
+    <Project Path="bot-ia/Core/Akryonix.BotIa.Core.csproj" />
+  </Folder>
+</Solution>
