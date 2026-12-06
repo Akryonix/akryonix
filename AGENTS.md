@@ -169,9 +169,12 @@ Una clave ausente se considera `false`.
 - Cada bot tiene **una** zona horaria. Un negocio con presencia en varios países usa un
   número (canal) y un bot por país.
 
-### 6.6 Ventana de 24 horas de WhatsApp
-- Si pasaron más de 24 h desde el último mensaje del cliente (`conversations.last_inbound_at`),
-  solo se pueden enviar plantillas aprobadas (`message_templates`).
+### 6.6 Ventana de 24 horas de WhatsApp (`CustomerServiceWindow`)
+- Mientras no se cumplan 24 h desde el último mensaje del cliente
+  (`conversations.last_inbound_at`), se pueden enviar mensajes libres.
+- Al cumplirse exactamente las 24 h la ventana ya está cerrada: solo plantillas.
+- Si el cliente nunca escribió (`last_inbound_at` es `NULL`), solo plantillas.
+- Solo se envían plantillas con `meta_status = 'approved'`.
 
 ### 6.7 Conversaciones de prueba
 - `conversations.is_test = true` no genera leads ni cuenta como consumo.
@@ -179,6 +182,28 @@ Una clave ausente se considera `false`.
 ### 6.8 Fuera de alcance del piloto
 Varios bots por canal, versiones de configuración, conocimiento por bot, pedidos y pagos,
 facturación del SaaS. **No implementar.**
+
+### 6.9 Estados de la conversación (`Conversation`)
+Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
+
+```text
+[bot] ──(traspaso / un operador la toma)──► [human]
+  ▲                                            │
+  └──────────(el asesor la devuelve)───────────┤
+[bot] o [human] ──(se resuelve)──► [closed]
+```
+
+- Toda conversación nace en `bot` cuando el cliente escribe y no tiene una abierta.
+- `bot` → `human`: cuando un operador toma el chat (las demás condiciones de traspaso siguen
+  pendientes, §7). En `human` **el bot no responde**.
+- `human` → `bot`: permitido; se quita el asesor asignado.
+- `bot` o `human` → `closed`: permitido.
+- `closed` es final: no se reabre. Si el cliente vuelve a escribir, se crea una
+  **conversación nueva**. Hay como máximo una conversación abierta por contacto y canal
+  (`uq_conversations_open_contact`); el historial se conserva por contacto.
+- `last_inbound_at` y `last_message_at` nunca retroceden (webhooks fuera de orden).
+- Para después del piloto: cierre automático por inactividad, devolver al bot si el asesor
+  no responde y reabrir si el cliente escribe poco después de cerrar.
 
 ---
 
