@@ -1,0 +1,18 @@
+# Normaliza los saltos de línea: en el repositorio se guardan como LF y en la copia de
+# trabajo cada sistema usa el suyo (CRLF en Windows, LF en Linux/macOS).
+* text=auto
+
+# Archivos que deben conservar LF en cualquier sistema
+*.sh text eol=lf
+
+# Archivos binarios
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.dll binary
+*.exe binary
