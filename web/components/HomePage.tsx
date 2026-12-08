@@ -7,7 +7,7 @@ interface AkryonixSoonProps {
 
 export default function HomePage({
   logoSrc = "/images/akryonix.png",
-  badgeText = "Construyendo, Disponible muy pronto",
+  badgeText = "Construyendo... Disponible muy pronto",
 }: AkryonixSoonProps) {
   return (
     <main className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[#141d24] px-6 py-12 text-white selection:bg-cyan-400/30 selection:text-cyan-100">
@@ -38,9 +38,7 @@ export default function HomePage({
         <div className="mt-8 inline-flex items-center gap-3 rounded-full border border-white/10 bg-[#19242d]/90 px-6 py-2 shadow-lg backdrop-blur-md">
           <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
           <span className="bg-gradient-to-r from-cyan-300 via-sky-300 to-fuchsia-400 bg-clip-text text-sm font-bold tracking-[0.35em] text-transparent uppercase sm:text-base">
-            {"Construyendo...
-	     Disponible muy pronto"
-	     }
+            {badgeText}
           </span>
         </div>
       </section>
