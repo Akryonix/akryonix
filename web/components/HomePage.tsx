@@ -6,7 +6,7 @@ interface AkryonixSoonProps {
 }
 
 export default function HomePage({
-  logoSrc = "/images/akryonix.png",
+  logoSrc = "/images/logo.jfif",
   badgeText = "Construyendo... Disponible muy pronto",
 }: AkryonixSoonProps) {
   return (
