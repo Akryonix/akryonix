@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Akryonix - La Solución para tu Negocio",
+  title: "Akryonix - ",
   description: "Solución para tu Negocio",
 };
 
