@@ -1,0 +1,37 @@
+# Entorno local de desarrollo de Akryonix.
+# SOLO PARA DESARROLLO: las contraseñas por defecto no deben usarse en ningún servidor.
+#
+# Uso (desde la raíz del repo):
+#   docker compose -f infra/docker-compose.yml up -d     # levantar
+#   docker compose -f infra/docker-compose.yml down       # detener (conserva los datos)
+#   docker compose -f infra/docker-compose.yml down -v    # detener y borrar la base
+#
+# Ver infra/README.md para más detalles.
+
+name: akryonix
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: akryonix-postgres
+    environment:
+      POSTGRES_DB: akryonix
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${AKRYONIX_DB_ADMIN_PASSWORD:-postgres_dev}
+      # Contraseña del usuario de la aplicación (akryonix_api), creado por el script de inicio.
+      AKRYONIX_API_PASSWORD: ${AKRYONIX_API_PASSWORD:-akryonix_api_dev}
+    ports:
+      # Puerto 5433 en tu máquina para no chocar con un PostgreSQL instalado localmente.
+      - "5433:5432"
+    volumes:
+      - akryonix-pgdata:/var/lib/postgresql/data
+      - ../database:/akryonix/database:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d akryonix"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  akryonix-pgdata:
