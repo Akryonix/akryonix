@@ -5,6 +5,9 @@ namespace Akryonix.BotIa.Core.Orchestration;
 /// </summary>
 public enum InboundProcessingOutcome
 {
+    /// <summary>El mensaje ya se había procesado (mismo id externo): se descarta sin responder.</summary>
+    Duplicate,
+
     /// <summary>El tenant no tiene un bot activo para el canal ni uno por defecto: no se responde.</summary>
     NoActiveBot,
 

@@ -6,4 +6,10 @@
   <Folder Name="/bot-ia/Core/">
     <Project Path="bot-ia/Core/Akryonix.BotIa.Core.csproj" />
   </Folder>
+  <Folder Name="/bot-ia/Infrastructure.Tests/">
+    <Project Path="bot-ia/Infrastructure.Tests/Akryonix.BotIa.Infrastructure.Tests.csproj" />
+  </Folder>
+  <Folder Name="/bot-ia/Infrastructure/">
+    <Project Path="bot-ia/Infrastructure/Akryonix.BotIa.Infrastructure.csproj" />
+  </Folder>
 </Solution>
