@@ -44,12 +44,15 @@ public sealed class TestContact : IAsyncDisposable
         return new TestContact(dataSource, id, tenantId, channelId);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(DeleteAsync(_dataSource, TenantId, Id));
+
+    /// <summary>Borra un contacto (y sus conversaciones y mensajes) creado durante una prueba.</summary>
+    public static async Task DeleteAsync(NpgsqlDataSource dataSource, Guid tenantId, Guid contactId)
     {
-        await using var scope = await TenantTransaction.BeginAsync(_dataSource, TenantId, CancellationToken.None);
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, CancellationToken.None);
         await using var command = scope.CreateCommand("DELETE FROM contacts WHERE tenant_id = @tenant_id AND id = @id");
-        command.Parameters.AddWithValue("tenant_id", TenantId);
-        command.Parameters.AddWithValue("id", Id);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", contactId);
         await command.ExecuteNonQueryAsync();
         await scope.CommitAsync(CancellationToken.None);
     }
