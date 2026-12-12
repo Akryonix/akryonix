@@ -1,27 +1,31 @@
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
 using Akryonix.BotIa.Core.Conversations;
+using Akryonix.BotIa.Core.Messages;
 
 namespace Akryonix.BotIa.Core.Orchestration;
 
 /// <summary>
 /// Orquesta el procesamiento de un mensaje de texto entrante:
 /// <list type="number">
+///   <item>Descarta duplicados (mismo id externo ya guardado).</item>
 ///   <item>Elige el bot (del canal o por defecto del tenant).</item>
-///   <item>Ubica la conversación (la abierta o una nueva) y la guarda.</item>
+///   <item>Ubica la conversación (la abierta o una nueva), la guarda y guarda el mensaje del cliente.</item>
 ///   <item>Si la atiende un humano, el bot no responde.</item>
-///   <item>Aplica el horario: responder, responder sin traspaso o enviar el mensaje de fuera de horario.</item>
 ///   <item>Verifica la ventana de 24 horas antes de enviar un mensaje libre.</item>
-///   <item>Consulta a la IA, envía la respuesta y la registra en la conversación.</item>
+///   <item>Aplica el horario: responder, responder sin traspaso o enviar el mensaje de fuera de horario.</item>
+///   <item>Consulta a la IA, envía la respuesta y la guarda con sus tokens.</item>
 /// </list>
 /// <para>
 /// Pendiente (AGENTS.md §7): reglas de traspaso a humano y detección de leads.
-/// Todavía no usa <see cref="EnabledTools"/> (catálogo y FAQ) para armar el contexto de la IA.
+/// Todavía no usa <see cref="EnabledTools"/> (catálogo y FAQ) para armar el contexto de la IA,
+/// ni calcula el costo de la IA (<c>estimated_cost_micros</c> queda en 0).
 /// </para>
 /// </summary>
 public sealed class InboundMessageProcessor(
     IBotConfigRepository botConfigRepository,
     IConversationRepository conversationRepository,
+    IMessageRepository messageRepository,
     IMessageSender messageSender,
     ILlmProvider llmProvider,
     TimeProvider timeProvider)
@@ -32,12 +36,35 @@ public sealed class InboundMessageProcessor(
     {
         ArgumentNullException.ThrowIfNull(message);
 
+        // 0. Duplicados: el canal puede reenviar el mismo mensaje.
+        if (message.ExternalMessageId is { } externalId &&
+            await messageRepository.ExistsByExternalIdAsync(message.TenantId, externalId, cancellationToken))
+        {
+            return await DuplicateAsync(message, cancellationToken);
+        }
+
         // 1. Elegir el bot.
         var bots = await botConfigRepository.GetActiveByTenantAsync(message.TenantId, cancellationToken);
         var bot = BotConfigSelector.Select(bots, message.TenantId, message.ChannelId);
 
-        // 2. Ubicar la conversación y guardarla con el mensaje entrante.
+        // 2. Ubicar la conversación, guardarla y guardar el mensaje del cliente.
         var conversation = await ResolveConversationAsync(message, bot, cancellationToken);
+
+        var inboundStored = await messageRepository.AddAsync(
+            Message.InboundText(
+                Guid.CreateVersion7(),
+                conversation.TenantId,
+                conversation.Id,
+                message.Text,
+                message.ExternalMessageId,
+                message.ReceivedAt),
+            cancellationToken);
+
+        if (!inboundStored)
+        {
+            // Otro proceso guardó el mismo mensaje entre la verificación y este punto.
+            return new InboundProcessingResult(InboundProcessingOutcome.Duplicate, conversation);
+        }
 
         if (bot is null)
         {
@@ -64,7 +91,8 @@ public sealed class InboundMessageProcessor(
         if (action == AvailabilityAction.SendOutOfHoursMessage)
         {
             var outOfHoursMessage = bot.BusinessHours.OutOfHoursMessage!;
-            conversation = await SendAndRegisterAsync(conversation, outOfHoursMessage, cancellationToken);
+            conversation = await SendAndStoreAsync(
+                conversation, outOfHoursMessage, MessageSenderType.System, llmResponse: null, cancellationToken);
 
             return new InboundProcessingResult(
                 InboundProcessingOutcome.OutOfHoursMessageSent, conversation, ReplyText: outOfHoursMessage);
@@ -75,7 +103,8 @@ public sealed class InboundMessageProcessor(
             new LlmRequest(bot.LlmProvider, bot.LlmModel, bot.SystemPrompt, bot.Tone, message.Text),
             cancellationToken);
 
-        conversation = await SendAndRegisterAsync(conversation, llmResponse.Text, cancellationToken);
+        conversation = await SendAndStoreAsync(
+            conversation, llmResponse.Text, MessageSenderType.Bot, llmResponse, cancellationToken);
 
         return new InboundProcessingResult(
             InboundProcessingOutcome.Replied,
@@ -83,6 +112,18 @@ public sealed class InboundMessageProcessor(
             ReplyText: llmResponse.Text,
             HandoffAllowed: action == AvailabilityAction.RespondNormally,
             LlmResponse: llmResponse);
+    }
+
+    private async Task<InboundProcessingResult> DuplicateAsync(
+        IncomingTextMessage message,
+        CancellationToken cancellationToken)
+    {
+        var conversation = await conversationRepository.GetLatestAsync(
+                message.TenantId, message.ChannelId, message.ContactId, cancellationToken)
+            ?? throw new InvalidOperationException(
+                "Hay un mensaje guardado con ese id externo pero el contacto no tiene conversaciones.");
+
+        return new InboundProcessingResult(InboundProcessingOutcome.Duplicate, conversation);
     }
 
     private async Task<Conversation> ResolveConversationAsync(
@@ -112,9 +153,11 @@ public sealed class InboundMessageProcessor(
         return result.Conversation;
     }
 
-    private async Task<Conversation> SendAndRegisterAsync(
+    private async Task<Conversation> SendAndStoreAsync(
         Conversation conversation,
         string text,
+        MessageSenderType senderType,
+        LlmResponse? llmResponse,
         CancellationToken cancellationToken)
     {
         await messageSender.SendTextAsync(
@@ -122,7 +165,14 @@ public sealed class InboundMessageProcessor(
                 conversation.TenantId, conversation.ChannelId, conversation.Id, conversation.ContactId, text),
             cancellationToken);
 
-        var updated = conversation.RegisterOutbound(timeProvider.GetUtcNow());
+        var sentAt = timeProvider.GetUtcNow();
+
+        await messageRepository.AddAsync(
+            Message.OutboundText(
+                Guid.CreateVersion7(), conversation.TenantId, conversation.Id, senderType, text, sentAt, llmResponse),
+            cancellationToken);
+
+        var updated = conversation.RegisterOutbound(sentAt);
         await conversationRepository.UpdateAsync(updated, cancellationToken);
 
         return updated;

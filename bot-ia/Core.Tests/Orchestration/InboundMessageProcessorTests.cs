@@ -1,5 +1,6 @@
 using Akryonix.BotIa.Core.BotConfigs;
 using Akryonix.BotIa.Core.Conversations;
+using Akryonix.BotIa.Core.Messages;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Core.Tests.Orchestration.Fakes;
 
@@ -20,11 +21,12 @@ public class InboundMessageProcessorTests
     private readonly FakeBotConfigRepository _bots = new();
     private readonly FakeConversationRepository _conversations = new();
     private readonly FakeMessageSender _sender = new();
+    private readonly FakeMessageRepository _messages = new();
     private readonly FakeLlmProvider _llm = new();
     private readonly FixedTimeProvider _clock = new(MondayInHours);
 
     private InboundMessageProcessor CreateProcessor() =>
-        new(_bots, _conversations, _sender, _llm, _clock);
+        new(_bots, _conversations, _messages, _sender, _llm, _clock);
 
     private static IncomingTextMessage Message(DateTimeOffset receivedAt, string text = "Hola") =>
         new(TenantId, ChannelId, ContactId, text, receivedAt);
@@ -218,5 +220,105 @@ public class InboundMessageProcessorTests
 
         Assert.True(result.Conversation.IsTest);
         Assert.False(result.Conversation.CountsTowardUsage);
+    }
+
+    // ---------- Mensajes guardados ----------
+
+    [Fact]
+    public async Task ProcessAsync_Replied_StoresInboundAndBotReplyWithTokens()
+    {
+        AddChannelBot();
+        _clock.Now = MondayInHours.AddSeconds(2);
+
+        var result = await CreateProcessor().ProcessAsync(
+            Message(MondayInHours, "¿Tienen pan integral?") with { ExternalMessageId = "wamid.1" });
+
+        Assert.Equal(2, _messages.Messages.Count);
+
+        var inbound = _messages.Messages[0];
+        Assert.Equal(MessageDirection.Inbound, inbound.Direction);
+        Assert.Equal(MessageSenderType.Contact, inbound.SenderType);
+        Assert.Equal("¿Tienen pan integral?", inbound.Content);
+        Assert.Equal("wamid.1", inbound.ExternalMessageId);
+        Assert.Equal(MessageStatus.Received, inbound.Status);
+        Assert.Equal(MondayInHours, inbound.CreatedAt);
+        Assert.Equal(result.Conversation.Id, inbound.ConversationId);
+
+        var reply = _messages.Messages[1];
+        Assert.Equal(MessageDirection.Outbound, reply.Direction);
+        Assert.Equal(MessageSenderType.Bot, reply.SenderType);
+        Assert.Equal(FakeLlmProvider.ReplyText, reply.Content);
+        Assert.Equal(MessageStatus.Sent, reply.Status);
+        Assert.Equal(120, reply.InputTokens);
+        Assert.Equal(30, reply.OutputTokens);
+        Assert.Equal(MondayInHours.AddSeconds(2), reply.CreatedAt);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_OutOfHoursFullMode_StoresSystemMessage()
+    {
+        AddChannelBot(WeekdaysInQuito(BusinessHoursMode.Full));
+        _clock.Now = SundayOutOfHours;
+
+        await CreateProcessor().ProcessAsync(Message(SundayOutOfHours));
+
+        var reply = Assert.Single(_messages.Messages, m => m.Direction == MessageDirection.Outbound);
+        Assert.Equal(MessageSenderType.System, reply.SenderType);
+        Assert.Equal(0, reply.InputTokens);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_HumanAttending_StoresOnlyTheInboundMessage()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+        var first = await processor.ProcessAsync(Message(MondayInHours));
+        await _conversations.UpdateAsync(first.Conversation.HandOffToHuman(Guid.NewGuid()), CancellationToken.None);
+        _messages.Messages.Clear();
+
+        await processor.ProcessAsync(Message(MondayInHours.AddMinutes(1), "Necesito ayuda"));
+
+        var stored = Assert.Single(_messages.Messages);
+        Assert.Equal(MessageDirection.Inbound, stored.Direction);
+        Assert.Equal("Necesito ayuda", stored.Content);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_NoActiveBot_StillStoresTheInboundMessage()
+    {
+        await CreateProcessor().ProcessAsync(Message(MondayInHours));
+
+        var stored = Assert.Single(_messages.Messages);
+        Assert.Equal(MessageDirection.Inbound, stored.Direction);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SameExternalIdTwice_SecondIsDuplicateAndIgnored()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+        var message = Message(MondayInHours) with { ExternalMessageId = "wamid.repetido" };
+
+        var first = await processor.ProcessAsync(message);
+        var second = await processor.ProcessAsync(message);
+
+        Assert.Equal(InboundProcessingOutcome.Replied, first.Outcome);
+        Assert.Equal(InboundProcessingOutcome.Duplicate, second.Outcome);
+        Assert.Equal(first.Conversation.Id, second.Conversation.Id);
+        Assert.Single(_sender.Sent);
+        Assert.Equal(2, _messages.Messages.Count); // entrante + respuesta, una sola vez
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WithoutExternalId_DoesNotTreatMessagesAsDuplicates()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+
+        await processor.ProcessAsync(Message(MondayInHours, "Hola"));
+        var second = await processor.ProcessAsync(Message(MondayInHours.AddMinutes(1), "Hola"));
+
+        Assert.Equal(InboundProcessingOutcome.Replied, second.Outcome);
+        Assert.Equal(4, _messages.Messages.Count);
     }
 }

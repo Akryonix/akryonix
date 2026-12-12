@@ -1,0 +1,131 @@
+using Akryonix.BotIa.Core.Abstractions;
+using Akryonix.BotIa.Core.Messages;
+using Akryonix.BotIa.Infrastructure.Persistence;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Akryonix.BotIa.Infrastructure.Messages;
+
+/// <summary>
+/// Implementación de <see cref="IMessageRepository"/> sobre PostgreSQL (tabla <c>messages</c>).
+/// Los duplicados por <c>external_message_id</c> los descarta el índice único
+/// <c>uq_messages_tenant_external_id</c>, sin error.
+/// </summary>
+public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMessageRepository
+{
+    private const string Columns = """
+        id, tenant_id, conversation_id, direction, sender_type, message_type, content, media_url,
+        external_message_id, status, input_tokens, output_tokens, estimated_cost_micros, created_at
+        """;
+
+    private const string Insert = $"""
+        INSERT INTO messages ({Columns})
+        VALUES (@id, @tenant_id, @conversation_id, @direction, @sender_type, @message_type, @content, @media_url,
+                @external_message_id, @status, @input_tokens, @output_tokens, @estimated_cost_micros, @created_at)
+        ON CONFLICT (tenant_id, external_message_id) WHERE external_message_id IS NOT NULL DO NOTHING
+        """;
+
+    private const string Exists = """
+        SELECT EXISTS (
+            SELECT 1 FROM messages WHERE tenant_id = @tenant_id AND external_message_id = @external_message_id)
+        """;
+
+    private const string SelectByConversation = $"""
+        SELECT {Columns}
+        FROM messages
+        WHERE tenant_id = @tenant_id AND conversation_id = @conversation_id
+        ORDER BY created_at, id
+        """;
+
+    public async Task<bool> AddAsync(Message message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, message.TenantId, cancellationToken);
+        await using var command = scope.CreateCommand(Insert);
+        command.Parameters.AddWithValue("id", message.Id);
+        command.Parameters.AddWithValue("tenant_id", message.TenantId);
+        command.Parameters.AddWithValue("conversation_id", message.ConversationId);
+        command.Parameters.AddWithValue("direction", MessageEnumMapper.ToDatabase(message.Direction));
+        command.Parameters.AddWithValue("sender_type", MessageEnumMapper.ToDatabase(message.SenderType));
+        command.Parameters.AddWithValue("message_type", MessageEnumMapper.ToDatabase(message.Type));
+        AddNullableText(command, "content", message.Content);
+        AddNullableText(command, "media_url", message.MediaUrl);
+        AddNullableText(command, "external_message_id", message.ExternalMessageId);
+        command.Parameters.AddWithValue("status", MessageEnumMapper.ToDatabase(message.Status));
+        command.Parameters.AddWithValue("input_tokens", message.InputTokens);
+        command.Parameters.AddWithValue("output_tokens", message.OutputTokens);
+        command.Parameters.AddWithValue("estimated_cost_micros", message.EstimatedCostMicros);
+        // Npgsql solo escribe DateTimeOffset en timestamptz con offset 0 (UTC).
+        command.Parameters.AddWithValue("created_at", message.CreatedAt.ToUniversalTime());
+
+        var rows = await command.ExecuteNonQueryAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return rows == 1;
+    }
+
+    public async Task<bool> ExistsByExternalIdAsync(
+        Guid tenantId,
+        string externalMessageId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(externalMessageId);
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        await using var command = scope.CreateCommand(Exists);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("external_message_id", externalMessageId);
+
+        var exists = (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+        await scope.CommitAsync(cancellationToken);
+
+        return exists;
+    }
+
+    public async Task<IReadOnlyList<Message>> ListByConversationAsync(
+        Guid tenantId,
+        Guid conversationId,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        await using var command = scope.CreateCommand(SelectByConversation);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("conversation_id", conversationId);
+
+        var messages = new List<Message>();
+
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                messages.Add(Map(reader));
+            }
+        }
+
+        await scope.CommitAsync(cancellationToken);
+
+        return messages;
+    }
+
+    private static void AddNullableText(NpgsqlCommand command, string name, string? value) =>
+        command.Parameters.Add(new NpgsqlParameter(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value });
+
+    private static Message Map(NpgsqlDataReader reader) => new()
+    {
+        Id = reader.GetGuid(0),
+        TenantId = reader.GetGuid(1),
+        ConversationId = reader.GetGuid(2),
+        Direction = MessageEnumMapper.FromDatabase<MessageDirection>(reader.GetString(3)),
+        SenderType = MessageEnumMapper.FromDatabase<MessageSenderType>(reader.GetString(4)),
+        Type = MessageEnumMapper.FromDatabase<MessageType>(reader.GetString(5)),
+        Content = reader.IsDBNull(6) ? null : reader.GetString(6),
+        MediaUrl = reader.IsDBNull(7) ? null : reader.GetString(7),
+        ExternalMessageId = reader.IsDBNull(8) ? null : reader.GetString(8),
+        Status = MessageEnumMapper.FromDatabase<MessageStatus>(reader.GetString(9)),
+        InputTokens = reader.GetInt32(10),
+        OutputTokens = reader.GetInt32(11),
+        EstimatedCostMicros = reader.GetInt64(12),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(13),
+    };
+}
