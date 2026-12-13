@@ -14,7 +14,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 
-var builder = Host.CreateApplicationBuilder(args);
+// La raíz es la carpeta del ejecutable: así se lee appsettings.json aunque se ejecute
+// "dotnet run --project" desde la raíz del repositorio.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+});
 builder.Configuration.AddUserSecrets<Program>();
 
 var configuration = builder.Configuration;
