@@ -9,4 +9,5 @@ public interface IBotConfigRepository
 {
     /// <summary>Devuelve los bots activos del tenant (los del canal y el bot por defecto).</summary>
     Task<IReadOnlyList<BotConfig>> GetActiveByTenantAsync(Guid tenantId, CancellationToken cancellationToken);
+
 }

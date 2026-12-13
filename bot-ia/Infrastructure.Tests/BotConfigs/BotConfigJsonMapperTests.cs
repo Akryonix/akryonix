@@ -86,4 +86,29 @@ public class BotConfigJsonMapperTests
         Assert.Throws<BotConfigValidationException>(
             () => BotConfigJsonMapper.ParseEnabledTools("""{ "catalog": "si" }"""));
     }
+
+    [Fact]
+    public void SerializeEnabledTools_ThenParse_PreservesFlags()
+    {
+        var expected = new EnabledTools(Catalog: true, Leads: false, Faq: true, Handoff: false);
+
+        var actual = BotConfigJsonMapper.ParseEnabledTools(
+            BotConfigJsonMapper.SerializeEnabledTools(expected));
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void SerializeBusinessHours_ThenParse_PreservesSchedule()
+    {
+        var expected = BotConfigJsonMapper.ParseBusinessHours(QuitoHours);
+
+        var actual = BotConfigJsonMapper.ParseBusinessHours(
+            BotConfigJsonMapper.SerializeBusinessHours(expected));
+
+        Assert.Equal(expected.TimeZoneId, actual.TimeZoneId);
+        Assert.Equal(expected.Mode, actual.Mode);
+        Assert.Equal(expected.OutOfHoursMessage, actual.OutOfHoursMessage);
+        Assert.Equal(expected.Days, actual.Days);
+    }
 }

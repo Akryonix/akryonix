@@ -43,6 +43,20 @@ public static class BotConfigJsonMapper
         return EnabledTools.FromFlags(flags);
     }
 
+    /// <summary>Escribe <c>enabled_tools</c> con las claves acordadas.</summary>
+    public static string SerializeEnabledTools(EnabledTools tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+
+        return JsonSerializer.Serialize(new Dictionary<string, bool>
+        {
+            [EnabledTools.CatalogKey] = tools.Catalog,
+            [EnabledTools.LeadsKey] = tools.Leads,
+            [EnabledTools.FaqKey] = tools.Faq,
+            [EnabledTools.HandoffKey] = tools.Handoff,
+        });
+    }
+
     /// <summary>Lee <c>business_hours</c>. Un objeto vacío (<c>{}</c>) significa atender 24/7.</summary>
     public static BusinessHours ParseBusinessHours(string json)
     {
@@ -101,6 +115,37 @@ public static class BotConfigJsonMapper
         return BusinessHours.Create(timeZone, mode, days, outOfHoursMessage);
     }
 
+    /// <summary>Escribe <c>business_hours</c> con la estructura acordada.</summary>
+    public static string SerializeBusinessHours(BusinessHours hours)
+    {
+        ArgumentNullException.ThrowIfNull(hours);
+
+        if (hours.IsAlwaysOpen)
+        {
+            return "{}";
+        }
+
+        var days = new Dictionary<string, object>();
+        foreach (var (day, ranges) in hours.Days)
+        {
+            days[ToDayName(day)] = ranges
+                .Select(range => (object)new Dictionary<string, string>
+                {
+                    ["open"] = range.Open.ToString("HH:mm"),
+                    ["close"] = range.Close.ToString("HH:mm"),
+                })
+                .ToArray();
+        }
+
+        return JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["time_zone"] = hours.TimeZoneId,
+            ["mode"] = hours.Mode == BusinessHoursMode.Full ? "full" : "handoff_only",
+            ["days"] = days,
+            ["out_of_hours_message"] = hours.OutOfHoursMessage,
+        });
+    }
+
     private static BusinessHoursMode ParseMode(JsonElement element) =>
         element.ValueKind == JsonValueKind.String
             ? element.GetString() switch
@@ -121,6 +166,18 @@ public static class BotConfigJsonMapper
 
         throw new BotConfigValidationException($"{path}.{name} es obligatorio y debe ser texto.");
     }
+
+    private static string ToDayName(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Monday => "monday",
+        DayOfWeek.Tuesday => "tuesday",
+        DayOfWeek.Wednesday => "wednesday",
+        DayOfWeek.Thursday => "thursday",
+        DayOfWeek.Friday => "friday",
+        DayOfWeek.Saturday => "saturday",
+        DayOfWeek.Sunday => "sunday",
+        _ => throw new ArgumentOutOfRangeException(nameof(day), day, null),
+    };
 
     private static JsonDocument ParseObject(string json, string column)
     {

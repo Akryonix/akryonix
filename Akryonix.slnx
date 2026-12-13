@@ -1,5 +1,11 @@
 <Solution>
   <Folder Name="/bot-ia/" />
+  <Folder Name="/bot-ia/Api.Tests/">
+    <Project Path="bot-ia/Api.Tests/Akryonix.BotIa.Api.Tests.csproj" />
+  </Folder>
+  <Folder Name="/bot-ia/Api/">
+    <Project Path="bot-ia/Api/Akryonix.BotIa.Api.csproj" />
+  </Folder>
   <Folder Name="/bot-ia/Core.Tests/">
     <Project Path="bot-ia/Core.Tests/Akryonix.BotIa.Core.Tests.csproj" />
   </Folder>

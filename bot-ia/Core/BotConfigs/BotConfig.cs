@@ -41,4 +41,50 @@ public sealed class BotConfig
     public DateTimeOffset UpdatedAt { get; init; }
 
     public bool IsTenantDefault => ChannelId is null;
+
+    /// <summary>Crea una configuraciÃ³n validada antes de persistirla.</summary>
+    public static BotConfig Create(
+        Guid id,
+        Guid tenantId,
+        Guid? channelId,
+        string name,
+        string systemPrompt,
+        string tone,
+        string llmProvider,
+        string llmModel,
+        EnabledTools enabledTools,
+        BusinessHours businessHours,
+        bool isActive)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new BotConfigValidationException("El id del bot es obligatorio.");
+        }
+
+        if (tenantId == Guid.Empty)
+        {
+            throw new BotConfigValidationException("El tenant es obligatorio.");
+        }
+
+        ArgumentNullException.ThrowIfNull(enabledTools);
+        ArgumentNullException.ThrowIfNull(businessHours);
+
+        return new BotConfig
+        {
+            Id = id,
+            TenantId = tenantId,
+            ChannelId = channelId,
+            Name = Required(name, "El nombre del bot es obligatorio."),
+            SystemPrompt = Required(systemPrompt, "El prompt del sistema es obligatorio."),
+            Tone = Required(tone, "El tono es obligatorio."),
+            LlmProvider = Required(llmProvider, "El proveedor LLM es obligatorio."),
+            LlmModel = Required(llmModel, "El modelo LLM es obligatorio."),
+            EnabledTools = enabledTools,
+            BusinessHours = businessHours,
+            IsActive = isActive,
+        };
+    }
+
+    private static string Required(string value, string message) =>
+        string.IsNullOrWhiteSpace(value) ? throw new BotConfigValidationException(message) : value.Trim();
 }
