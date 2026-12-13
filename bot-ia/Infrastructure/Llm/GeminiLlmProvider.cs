@@ -78,13 +78,33 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
 
     private static LlmResponse ParseResponse(JsonElement root)
     {
-        if (!root.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+        if (!root.TryGetProperty("candidates", out var candidates) ||
+            candidates.ValueKind != JsonValueKind.Array ||
+            candidates.GetArrayLength() == 0)
         {
             throw new LlmProviderException("Gemini no devolvió candidatos de respuesta.");
         }
 
-        var content = candidates[0].GetProperty("content");
-        var texts = content.GetProperty("parts")
+        var candidate = candidates[0];
+        if (candidate.ValueKind != JsonValueKind.Object ||
+            !candidate.TryGetProperty("content", out var content) ||
+            content.ValueKind != JsonValueKind.Object ||
+            !content.TryGetProperty("parts", out var parts) ||
+            parts.ValueKind != JsonValueKind.Array ||
+            parts.GetArrayLength() == 0)
+        {
+            var finishReason = candidate.ValueKind == JsonValueKind.Object &&
+                               candidate.TryGetProperty("finishReason", out var reason)
+                ? reason.GetString()
+                : null;
+            var reasonDetail = string.IsNullOrWhiteSpace(finishReason)
+                ? string.Empty
+                : $" Motivo informado: {finishReason}.";
+            throw new LlmProviderException(
+                $"Gemini no devolvió content.parts; la respuesta pudo ser bloqueada.{reasonDetail}");
+        }
+
+        var texts = parts
             .EnumerateArray()
             .Where(part => part.TryGetProperty("text", out _))
             .Select(part => part.GetProperty("text").GetString())

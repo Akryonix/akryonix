@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Infrastructure.Llm;
@@ -77,4 +78,60 @@ public class GeminiLlmProviderTests
 
         Assert.Contains("Gemini:ApiKey", exception.Message);
     }
+
+    [Fact]
+    public async Task GenerateAsync_CandidateWithoutContent_ThrowsBlockedResponseException()
+    {
+        const string blockedResponse = """
+            { "candidates": [{ "finishReason": "SAFETY" }] }
+            """;
+        var provider = CreateProvider(new RecordingHttpMessageHandler(blockedResponse));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Contains("content.parts", exception.Message);
+        Assert.Contains("bloqueada", exception.Message);
+        Assert.Contains("SAFETY", exception.Message);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ContentWithoutParts_ThrowsClearException()
+    {
+        const string responseWithoutParts = """
+            { "candidates": [{ "content": {}, "finishReason": "STOP" }] }
+            """;
+        var provider = CreateProvider(new RecordingHttpMessageHandler(responseWithoutParts));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Contains("content.parts", exception.Message);
+        Assert.Contains("STOP", exception.Message);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_HttpIsNotSuccessful_ThrowsStatusException()
+    {
+        var provider = CreateProvider(new RecordingHttpMessageHandler(
+            """{"error":{"message":"Solicitud inválida"}}""",
+            HttpStatusCode.BadRequest));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Contains("HTTP 400", exception.Message);
+    }
+
+    private static GeminiLlmProvider CreateProvider(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri(GeminiLlmProvider.BaseAddress),
+        };
+        return new GeminiLlmProvider(client, new GeminiOptions { ApiKey = "test-key" });
+    }
+
+    private static LlmRequest Request() =>
+        new("gemini", "gemini-2.5-flash", "Prompt", "friendly", "Hola");
 }

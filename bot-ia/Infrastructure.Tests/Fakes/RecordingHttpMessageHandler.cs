@@ -4,7 +4,9 @@ using System.Text;
 namespace Akryonix.BotIa.Infrastructure.Tests.Fakes;
 
 /// <summary>Intercepta una llamada HTTP y devuelve una respuesta JSON configurada.</summary>
-public sealed class RecordingHttpMessageHandler(string responseJson) : HttpMessageHandler
+public sealed class RecordingHttpMessageHandler(
+    string responseJson,
+    HttpStatusCode statusCode = HttpStatusCode.OK) : HttpMessageHandler
 {
     public Uri? RequestUri { get; private set; }
 
@@ -23,7 +25,7 @@ public sealed class RecordingHttpMessageHandler(string responseJson) : HttpMessa
         }
         RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
 
-        return new HttpResponseMessage(HttpStatusCode.OK)
+        return new HttpResponseMessage(statusCode)
         {
             Content = new StringContent(responseJson, Encoding.UTF8, "application/json"),
         };
