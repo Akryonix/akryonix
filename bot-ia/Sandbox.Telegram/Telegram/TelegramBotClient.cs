@@ -77,12 +77,17 @@ public sealed class TelegramBotClient(HttpClient httpClient, string botToken)
         var chatId = message.GetProperty("chat").GetProperty("id").GetInt64();
         var messageId = message.GetProperty("message_id").GetInt32();
         var receivedAt = DateTimeOffset.FromUnixTimeSeconds(message.GetProperty("date").GetInt64());
-        var profileName = message.TryGetProperty("from", out var from) ? ProfileName(from) : null;
+        var hasSender = message.TryGetProperty("from", out var from);
+        long? senderUserId = hasSender && from.TryGetProperty("id", out var senderId)
+            ? senderId.GetInt64()
+            : null;
+        var profileName = hasSender ? ProfileName(from) : null;
 
         return new TelegramUpdate(
             updateId,
             new TelegramIncomingMessage(
                 chatId,
+                senderUserId,
                 messageId,
                 textElement.GetString() ?? string.Empty,
                 profileName,

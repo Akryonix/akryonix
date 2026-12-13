@@ -55,9 +55,18 @@ public sealed class SandboxRunner(
     {
         var command = message.Text.Trim().ToLowerInvariant();
 
+        if (command == "/start")
+        {
+            await telegram.SendTextAsync(
+                message.ChatId,
+                "Hola. Soy el bot de prueba de Akryonix. Escribe tu consulta o usa /admin si est\u00e1s autorizado.",
+                cancellationToken);
+            return;
+        }
+
         if (command == "/admin")
         {
-            if (!adminUserIds.Contains(message.ChatId))
+            if (!IsAuthorizedAdmin(message))
             {
                 await telegram.SendTextAsync(
                     message.ChatId,
@@ -117,7 +126,7 @@ public sealed class SandboxRunner(
         string command,
         CancellationToken cancellationToken)
     {
-        if (!adminUserIds.Contains(message.ChatId))
+        if (!IsAuthorizedAdmin(message))
         {
             _adminMode.Remove(message.ChatId);
             _pendingChanges.Remove(message.ChatId);
@@ -168,5 +177,10 @@ public sealed class SandboxRunner(
             AdminConfigurator.DescribePlan(proposal) +
             "\n\nUsa /confirmar para aplicar o /cancelar para descartar.",
             cancellationToken);
+    }
+
+    private bool IsAuthorizedAdmin(TelegramIncomingMessage message)
+    {
+        return message.SenderUserId is { } senderUserId && adminUserIds.Contains(senderUserId);
     }
 }

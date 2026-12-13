@@ -6,7 +6,7 @@ bot de ventas y para configurar el mismo bot mediante la API. Nunca se despliega
 ## Requisitos
 
 1. Crear un bot de prueba con BotFather y obtener su token.
-2. Conocer el `chat.id` de cada persona autorizada para configurar.
+2. Conocer el `user.id` de cada persona autorizada para configurar.
 3. Tener una API key de Gemini.
 4. Levantar PostgreSQL y la API de configuración.
 
@@ -64,6 +64,7 @@ antes de invocar Gemini y nuevamente antes de aplicar cambios.
 
 | Comando | Acción |
 | --- | --- |
+| `/start` | Envía un saludo fijo sin invocar Gemini. |
 | `/admin` | Entra al modo administración si el chat está autorizado. |
 | `/ver` | Consulta por API el bot y los productos actuales. |
 | Texto libre | Gemini propone JSON estructurado, que se valida pero no se aplica. |
