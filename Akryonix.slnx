@@ -18,4 +18,7 @@
   <Folder Name="/bot-ia/Infrastructure/">
     <Project Path="bot-ia/Infrastructure/Akryonix.BotIa.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/bot-ia/Sandbox.Telegram/">
+    <Project Path="bot-ia/Sandbox.Telegram/Akryonix.BotIa.Sandbox.Telegram.csproj" />
+  </Folder>
 </Solution>

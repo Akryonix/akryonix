@@ -2,7 +2,7 @@ using Akryonix.BotIa.Core.BotConfigs;
 
 namespace Akryonix.BotIa.Core.Abstractions;
 
-/// <summary>Operaciones administrativas de configuraciÃ³n de bots.</summary>
+/// <summary>Operaciones administrativas de configuración de bots.</summary>
 public interface IBotConfigAdminRepository
 {
     /// <summary>Devuelve todos los bots del tenant.</summary>

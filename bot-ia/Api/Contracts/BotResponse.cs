@@ -4,7 +4,7 @@ using Akryonix.BotIa.Infrastructure.BotConfigs;
 
 namespace Akryonix.BotIa.Api.Contracts;
 
-/// <summary>ConfiguraciÃ³n de bot expuesta por la API.</summary>
+/// <summary>Configuración de bot expuesta por la API.</summary>
 public sealed record BotResponse(
     Guid Id,
     Guid TenantId,

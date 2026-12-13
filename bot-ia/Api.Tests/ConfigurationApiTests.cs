@@ -76,7 +76,7 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
         var request = new
         {
             ChannelId = (Guid?)null,
-            Name = "Bot invÃ¡lido",
+            Name = "Bot inválido",
             SystemPrompt = "Ayuda.",
             Tone = "friendly",
             LlmProvider = "gemini",

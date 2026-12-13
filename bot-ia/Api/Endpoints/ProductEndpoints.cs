@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Akryonix.BotIa.Api.Endpoints;
 
-/// <summary>Endpoints del catÃ¡logo de productos.</summary>
+/// <summary>Endpoints del catálogo de productos.</summary>
 public static class ProductEndpoints
 {
     /// <summary>Registra las rutas de productos.</summary>

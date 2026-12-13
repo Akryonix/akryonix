@@ -25,7 +25,7 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
         });
     }
 
-    /// <summary>Crea un cliente con la autenticaciÃ³n provisional.</summary>
+    /// <summary>Crea un cliente con la autenticación provisional.</summary>
     public HttpClient CreateAuthenticatedClient()
     {
         var client = CreateClient();

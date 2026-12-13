@@ -6,7 +6,7 @@ using NpgsqlTypes;
 
 namespace Akryonix.BotIa.Infrastructure.Catalog;
 
-/// <summary>Repositorio PostgreSQL del catÃ¡logo, aislado por tenant mediante RLS.</summary>
+/// <summary>Repositorio PostgreSQL del catálogo, aislado por tenant mediante RLS.</summary>
 public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
     IProductRepository,
     IProductCatalogReader

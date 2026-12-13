@@ -2,7 +2,7 @@ using Akryonix.BotIa.Core.Catalog;
 
 namespace Akryonix.BotIa.Core.Abstractions;
 
-/// <summary>Lectura del catÃ¡logo activo que usa el orquestador.</summary>
+/// <summary>Lectura del catálogo activo que usa el orquestador.</summary>
 public interface IProductCatalogReader
 {
     /// <summary>Devuelve los productos activos del tenant.</summary>

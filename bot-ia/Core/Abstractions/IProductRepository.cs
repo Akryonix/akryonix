@@ -2,7 +2,7 @@ using Akryonix.BotIa.Core.Catalog;
 
 namespace Akryonix.BotIa.Core.Abstractions;
 
-/// <summary>Acceso al catÃ¡logo de productos. Lo implementa Infrastructure.</summary>
+/// <summary>Acceso al catálogo de productos. Lo implementa Infrastructure.</summary>
 public interface IProductRepository
 {
     /// <summary>Devuelve todos los productos del tenant.</summary>

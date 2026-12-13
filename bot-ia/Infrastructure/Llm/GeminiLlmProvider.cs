@@ -24,7 +24,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
         if (string.IsNullOrWhiteSpace(options.ApiKey))
         {
             throw new LlmProviderException(
-                "Gemini:ApiKey no estÃ¡ configurada mediante user-secrets o variables de entorno.");
+                "Gemini:ApiKey no está configurada mediante user-secrets o variables de entorno.");
         }
 
         var body = new
@@ -59,7 +59,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
         if (!response.IsSuccessStatusCode)
         {
             throw new LlmProviderException(
-                $"Gemini devolviÃ³ HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                $"Gemini devolvió HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
         }
 
         try
@@ -70,7 +70,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
         }
         catch (JsonException exception)
         {
-            throw new LlmProviderException("Gemini devolviÃ³ una respuesta JSON invÃ¡lida.", exception);
+            throw new LlmProviderException("Gemini devolvió una respuesta JSON inválida.", exception);
         }
     }
 
@@ -80,7 +80,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
     {
         if (!root.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
         {
-            throw new LlmProviderException("Gemini no devolviÃ³ candidatos de respuesta.");
+            throw new LlmProviderException("Gemini no devolvió candidatos de respuesta.");
         }
 
         var content = candidates[0].GetProperty("content");
@@ -93,14 +93,14 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            throw new LlmProviderException("Gemini no devolviÃ³ texto en el primer candidato.");
+            throw new LlmProviderException("Gemini no devolvió texto en el primer candidato.");
         }
 
         if (!root.TryGetProperty("usageMetadata", out var usage) ||
             !usage.TryGetProperty("promptTokenCount", out var inputTokens) ||
             !usage.TryGetProperty("candidatesTokenCount", out var outputTokens))
         {
-            throw new LlmProviderException("Gemini no devolviÃ³ el consumo real de tokens.");
+            throw new LlmProviderException("Gemini no devolvió el consumo real de tokens.");
         }
 
         return new LlmResponse(text, inputTokens.GetInt32(), outputTokens.GetInt32());

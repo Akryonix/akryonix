@@ -17,7 +17,10 @@ public sealed class RecordingHttpMessageHandler(string responseJson) : HttpMessa
         CancellationToken cancellationToken)
     {
         RequestUri = request.RequestUri;
-        ApiKey = request.Headers.GetValues("x-goog-api-key").Single();
+        if (request.Headers.TryGetValues("x-goog-api-key", out var apiKeys))
+        {
+            ApiKey = apiKeys.Single();
+        }
         RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
 
         return new HttpResponseMessage(HttpStatusCode.OK)

@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Akryonix.BotIa.Api.Endpoints;
 
-/// <summary>Endpoints de configuraciÃ³n y vista previa de bots.</summary>
+/// <summary>Endpoints de configuración y vista previa de bots.</summary>
 public static class BotEndpoints
 {
     /// <summary>Registra las rutas de bots.</summary>

@@ -4,7 +4,7 @@ using Akryonix.BotIa.Api.Contracts;
 
 namespace Akryonix.BotIa.Api.Auth;
 
-/// <summary>AutenticaciÃ³n provisional del piloto mediante el encabezado <c>X-Api-Key</c>.</summary>
+/// <summary>Autenticación provisional del piloto mediante el encabezado <c>X-Api-Key</c>.</summary>
 public sealed class ApiKeyMiddleware(RequestDelegate next, IConfiguration configuration)
 {
     public const string HeaderName = "X-Api-Key";
@@ -23,7 +23,7 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IConfiguration config
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await context.Response.WriteAsJsonAsync(
-                new ApiError("La clave provisional de la API no estÃ¡ configurada."));
+                new ApiError("La clave provisional de la API no está configurada."));
             return;
         }
 
@@ -31,7 +31,7 @@ public sealed class ApiKeyMiddleware(RequestDelegate next, IConfiguration config
         if (!Matches(configuredKey, receivedKey))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new ApiError("La API key es invÃ¡lida o no fue enviada."));
+            await context.Response.WriteAsJsonAsync(new ApiError("La API key es inválida o no fue enviada."));
             return;
         }
 

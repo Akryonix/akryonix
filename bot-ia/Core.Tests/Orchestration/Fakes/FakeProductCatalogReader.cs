@@ -3,7 +3,7 @@ using Akryonix.BotIa.Core.Catalog;
 
 namespace Akryonix.BotIa.Core.Tests.Orchestration.Fakes;
 
-/// <summary>CatÃ¡logo activo en memoria para pruebas del orquestador.</summary>
+/// <summary>Catálogo activo en memoria para pruebas del orquestador.</summary>
 public sealed class FakeProductCatalogReader : IProductCatalogReader
 {
     public List<Product> Products { get; } = [];

@@ -42,7 +42,7 @@ public sealed class BotConfig
 
     public bool IsTenantDefault => ChannelId is null;
 
-    /// <summary>Crea una configuraciÃ³n validada antes de persistirla.</summary>
+    /// <summary>Crea una configuración validada antes de persistirla.</summary>
     public static BotConfig Create(
         Guid id,
         Guid tenantId,

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Akryonix.BotIa.Core.Catalog;
 
-/// <summary>Producto del catÃ¡logo de un tenant.</summary>
+/// <summary>Producto del catálogo de un tenant.</summary>
 public sealed class Product
 {
     public required Guid Id { get; init; }
@@ -101,7 +101,7 @@ public sealed class Product
         }
         catch (JsonException exception)
         {
-            throw new ProductValidationException($"Los atributos no son JSON vÃ¡lido: {exception.Message}");
+            throw new ProductValidationException($"Los atributos no son JSON válido: {exception.Message}");
         }
     }
 }
