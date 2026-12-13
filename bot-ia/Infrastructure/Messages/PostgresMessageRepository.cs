@@ -37,6 +37,19 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         ORDER BY created_at, id
         """;
 
+    // Toma los últimos N (orden descendente) y los devuelve del más antiguo al más reciente.
+    private const string SelectRecentByConversation = $"""
+        SELECT {Columns}
+        FROM (
+            SELECT {Columns}
+            FROM messages
+            WHERE tenant_id = @tenant_id AND conversation_id = @conversation_id
+            ORDER BY created_at DESC, id DESC
+            LIMIT @limit
+        ) AS recent
+        ORDER BY created_at, id
+        """;
+
     public async Task<bool> AddAsync(Message message, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
@@ -81,6 +94,35 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         await scope.CommitAsync(cancellationToken);
 
         return exists;
+    }
+
+    public async Task<IReadOnlyList<Message>> ListRecentByConversationAsync(
+        Guid tenantId,
+        Guid conversationId,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        await using var command = scope.CreateCommand(SelectRecentByConversation);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("conversation_id", conversationId);
+        command.Parameters.AddWithValue("limit", limit);
+
+        var messages = new List<Message>();
+
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                messages.Add(Map(reader));
+            }
+        }
+
+        await scope.CommitAsync(cancellationToken);
+
+        return messages;
     }
 
     public async Task<IReadOnlyList<Message>> ListByConversationAsync(

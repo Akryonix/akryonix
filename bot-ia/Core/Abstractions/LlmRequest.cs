@@ -7,10 +7,17 @@ namespace Akryonix.BotIa.Core.Abstractions;
 /// <param name="Model">Modelo configurado en el bot (<c>llm_model</c>).</param>
 /// <param name="SystemPrompt">Instrucciones del bot (<c>system_prompt</c>).</param>
 /// <param name="Tone">Tono del bot (<c>tone</c>).</param>
-/// <param name="UserMessage">Mensaje del cliente.</param>
+/// <param name="UserMessage">Mensaje actual del cliente.</param>
 public sealed record LlmRequest(
     string Provider,
     string Model,
     string SystemPrompt,
     string Tone,
-    string UserMessage);
+    string UserMessage)
+{
+    /// <summary>
+    /// Mensajes anteriores de la misma conversación, del más antiguo al más reciente, sin incluir
+    /// <see cref="UserMessage"/>. Vacío si no hay historial.
+    /// </summary>
+    public IReadOnlyList<LlmChatTurn> History { get; init; } = [];
+}

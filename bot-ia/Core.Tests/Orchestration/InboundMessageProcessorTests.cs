@@ -1,3 +1,4 @@
+using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
 using Akryonix.BotIa.Core.Conversations;
 using Akryonix.BotIa.Core.Messages;
@@ -328,5 +329,73 @@ public class InboundMessageProcessorTests
 
         Assert.Equal(InboundProcessingOutcome.Replied, second.Outcome);
         Assert.Equal(4, _messages.Messages.Count);
+    }
+
+    // ---------- Memoria de conversación ----------
+
+    [Fact]
+    public async Task ProcessAsync_FirstMessage_SendsEmptyHistory()
+    {
+        AddChannelBot();
+
+        await CreateProcessor().ProcessAsync(Message(MondayInHours, "Hola"));
+
+        Assert.Empty(Assert.Single(_llm.Requests).History);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SecondMessage_SendsPreviousTurnsWithoutTheCurrentMessage()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+
+        _clock.Now = MondayInHours.AddSeconds(2);
+        await processor.ProcessAsync(Message(MondayInHours, "¿Tienen pan integral?"));
+
+        _clock.Now = MondayInHours.AddMinutes(1).AddSeconds(2);
+        await processor.ProcessAsync(Message(MondayInHours.AddMinutes(1), "¿Y cuánto cuesta?"));
+
+        var request = _llm.Requests[^1];
+        Assert.Equal("¿Y cuánto cuesta?", request.UserMessage);
+        Assert.Equal(
+            new[]
+            {
+                new LlmChatTurn(LlmChatRole.User, "¿Tienen pan integral?"),
+                new LlmChatTurn(LlmChatRole.Assistant, FakeLlmProvider.ReplyText),
+            },
+            request.History);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_NewConversationAfterClosing_DoesNotCarryOldHistory()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+        var first = await processor.ProcessAsync(Message(MondayInHours, "Mensaje viejo"));
+        await _conversations.UpdateAsync(first.Conversation.Close(), CancellationToken.None);
+
+        await processor.ProcessAsync(Message(MondayInHours.AddHours(1), "Mensaje nuevo"));
+
+        Assert.Empty(_llm.Requests[^1].History);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_LongConversation_SendsOnlyTheLastMessagesAsHistory()
+    {
+        AddChannelBot();
+        var processor = CreateProcessor();
+
+        for (var i = 1; i <= 15; i++)
+        {
+            var receivedAt = MondayInHours.AddMinutes(i);
+            _clock.Now = receivedAt.AddSeconds(2);
+            await processor.ProcessAsync(Message(receivedAt, $"Pregunta {i}"));
+        }
+
+        var request = _llm.Requests[^1];
+        Assert.Equal("Pregunta 15", request.UserMessage);
+        Assert.Equal(ConversationHistory.MaxMessages, request.History.Count);
+        Assert.Equal(new LlmChatTurn(LlmChatRole.User, "Pregunta 5"), request.History[0]);
+        Assert.Equal(new LlmChatTurn(LlmChatRole.Assistant, FakeLlmProvider.ReplyText), request.History[^1]);
     }
 }

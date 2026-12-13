@@ -33,4 +33,16 @@ public sealed class FakeMessageRepository : IMessageRepository
 
         return Task.FromResult(result);
     }
+
+    public Task<IReadOnlyList<Message>> ListRecentByConversationAsync(
+        Guid tenantId, Guid conversationId, int limit, CancellationToken cancellationToken)
+    {
+        var all = Messages
+            .Where(m => m.TenantId == tenantId && m.ConversationId == conversationId)
+            .OrderBy(m => m.CreatedAt)
+            .ToList();
+
+        IReadOnlyList<Message> result = all.Skip(Math.Max(0, all.Count - limit)).ToList();
+        return Task.FromResult(result);
+    }
 }

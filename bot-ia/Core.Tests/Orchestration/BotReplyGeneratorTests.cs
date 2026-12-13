@@ -1,3 +1,4 @@
+using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
 using Akryonix.BotIa.Core.Catalog;
 using Akryonix.BotIa.Core.Orchestration;
@@ -40,6 +41,35 @@ public class BotReplyGeneratorTests
 
         Assert.Equal(0, catalog.CallCount);
         Assert.Equal(bot.SystemPrompt, Assert.Single(llm.Requests).SystemPrompt);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithHistory_PassesItToTheLlm()
+    {
+        var llm = new FakeLlmProvider();
+        var generator = new BotReplyGenerator(new FakeProductCatalogReader(), llm);
+        IReadOnlyList<LlmChatTurn> history =
+        [
+            new(LlmChatRole.User, "¿Tienen pan integral?"),
+            new(LlmChatRole.Assistant, "Sí, a 1.50 USD."),
+        ];
+
+        await generator.GenerateAsync(Bot(catalogEnabled: false), "¿Y cuántos hay?", history, CancellationToken.None);
+
+        var request = Assert.Single(llm.Requests);
+        Assert.Equal("¿Y cuántos hay?", request.UserMessage);
+        Assert.Equal(history, request.History);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithoutHistory_SendsEmptyHistory()
+    {
+        var llm = new FakeLlmProvider();
+        var generator = new BotReplyGenerator(new FakeProductCatalogReader(), llm);
+
+        await generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None);
+
+        Assert.Empty(Assert.Single(llm.Requests).History);
     }
 
     private static BotConfig Bot(bool catalogEnabled) => new()

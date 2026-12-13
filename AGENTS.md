@@ -248,6 +248,16 @@ Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
   el dueño de las tablas.
 - CORS permite solo `http://localhost:3000` (panel en desarrollo).
 
+### 6.13 Memoria de conversación
+- Antes de responder, el bot envía a la IA los últimos mensajes de la **misma conversación**
+  como historial (`ConversationHistory.MaxMessages` = 20: unas 10 preguntas con su respuesta).
+- Los mensajes del cliente van como usuario; los del bot, de un asesor o del sistema, como
+  asistente. Se omiten los mensajes sin texto.
+- Una conversación cerrada no se arrastra: si el cliente vuelve a escribir, la conversación nueva
+  empieza sin historial (§6.9).
+- La vista previa de la Api (`/preview`) no usa historial.
+- El historial sale de la tabla `messages`; no se guarda en otro lugar.
+
 ---
 
 ## 7. Decisiones pendientes — NO implementar hasta que estén definidas

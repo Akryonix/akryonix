@@ -36,14 +36,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
                     new { Text = $"{request.SystemPrompt}\n\nTono solicitado: {request.Tone}." },
                 },
             },
-            Contents = new[]
-            {
-                new
-                {
-                    Role = "user",
-                    Parts = new[] { new { Text = request.UserMessage } },
-                },
-            },
+            Contents = BuildContents(request),
         };
 
         var model = Uri.EscapeDataString(request.Model);
@@ -125,4 +118,41 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
 
         return new LlmResponse(text, inputTokens.GetInt32(), outputTokens.GetInt32());
     }
+
+    /// <summary>
+    /// Arma los turnos de la conversación para Gemini: el historial y al final el mensaje actual.
+    /// Gemini espera que la conversación empiece con el usuario y que los roles se alternen, así que
+    /// se descartan los turnos del negocio al inicio y se unen los turnos seguidos del mismo rol
+    /// (por ejemplo, dos mensajes del cliente sin respuesta entre ellos).
+    /// </summary>
+    private static IReadOnlyList<GeminiContent> BuildContents(LlmRequest request)
+    {
+        var turns = request.History
+            .Append(new LlmChatTurn(LlmChatRole.User, request.UserMessage))
+            .SkipWhile(turn => turn.Role != LlmChatRole.User);
+
+        var contents = new List<(string Role, string Text)>();
+        foreach (var turn in turns)
+        {
+            var role = turn.Role == LlmChatRole.User ? "user" : "model";
+            if (contents.Count > 0 && contents[^1].Role == role)
+            {
+                contents[^1] = (role, $"{contents[^1].Text}\n\n{turn.Text}");
+            }
+            else
+            {
+                contents.Add((role, turn.Text));
+            }
+        }
+
+        return contents
+            .Select(content => new GeminiContent(content.Role, [new GeminiPart(content.Text)]))
+            .ToList();
+    }
+
+    /// <summary>Un turno de la conversación en el formato de Gemini (<c>contents[]</c>).</summary>
+    private sealed record GeminiContent(string Role, IReadOnlyList<GeminiPart> Parts);
+
+    /// <summary>Una parte de texto de un turno de Gemini.</summary>
+    private sealed record GeminiPart(string Text);
 }
