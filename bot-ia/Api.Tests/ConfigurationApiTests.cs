@@ -139,6 +139,34 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
     }
 
     [Fact]
+    public async Task CreateBot_ProviderIsNotGemini_ReturnsBadRequestInSpanish()
+    {
+        using var client = factory.CreateAuthenticatedClient();
+        var request = new
+        {
+            ChannelId = (Guid?)null,
+            Name = "Bot proveedor inválido",
+            SystemPrompt = "Ayuda.",
+            Tone = "friendly",
+            LlmProvider = "openai",
+            LlmModel = "gpt",
+            EnabledTools = new { Catalog = true },
+            BusinessHours = new { },
+            IsActive = false,
+        };
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/tenants/{SandboxTenantId}/bots",
+            request,
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("único proveedor", body);
+        Assert.Contains("gemini", body);
+    }
+
+    [Fact]
     public async Task GetBot_WithAnotherTenant_ReturnsNotFound()
     {
         using var client = factory.CreateAuthenticatedClient();

@@ -89,11 +89,7 @@ public sealed class BotConfig
             Name = Required(name, "El nombre del bot es obligatorio.", MaxNameLength, "nombre del bot"),
             SystemPrompt = Required(systemPrompt, "El prompt del sistema es obligatorio."),
             Tone = Required(tone, "El tono es obligatorio.", MaxToneLength, "tono"),
-            LlmProvider = Required(
-                llmProvider,
-                "El proveedor LLM es obligatorio.",
-                MaxLlmProviderLength,
-                "proveedor LLM"),
+            LlmProvider = ValidateLlmProvider(llmProvider),
             LlmModel = Required(llmModel, "El modelo LLM es obligatorio.", MaxLlmModelLength, "modelo LLM"),
             EnabledTools = enabledTools,
             BusinessHours = businessHours,
@@ -120,5 +116,22 @@ public sealed class BotConfig
         }
 
         return trimmed;
+    }
+
+    private static string ValidateLlmProvider(string value)
+    {
+        var provider = Required(
+            value,
+            "El proveedor LLM es obligatorio.",
+            MaxLlmProviderLength,
+            "proveedor LLM");
+
+        if (!string.Equals(provider, DefaultLlmProvider, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new BotConfigValidationException(
+                $"El único proveedor LLM disponible es '{DefaultLlmProvider}'.");
+        }
+
+        return DefaultLlmProvider;
     }
 }

@@ -61,7 +61,7 @@ public class BotConfigTests
             new string('n', BotConfig.MaxNameLength),
             "prompt",
             new string('t', BotConfig.MaxToneLength),
-            new string('p', BotConfig.MaxLlmProviderLength),
+            "GEMINI",
             new string('m', BotConfig.MaxLlmModelLength),
             EnabledTools.All,
             BusinessHours.AlwaysOpen,
@@ -69,7 +69,7 @@ public class BotConfigTests
 
         Assert.Equal(BotConfig.MaxNameLength, bot.Name.Length);
         Assert.Equal(BotConfig.MaxToneLength, bot.Tone.Length);
-        Assert.Equal(BotConfig.MaxLlmProviderLength, bot.LlmProvider.Length);
+        Assert.Equal(BotConfig.DefaultLlmProvider, bot.LlmProvider);
         Assert.Equal(BotConfig.MaxLlmModelLength, bot.LlmModel.Length);
     }
 
@@ -101,5 +101,25 @@ public class BotConfigTests
             true));
 
         Assert.Contains("no puede superar", exception.Message);
+    }
+
+    [Fact]
+    public void Create_ProviderIsNotGemini_ThrowsSpanishValidation()
+    {
+        var exception = Assert.Throws<BotConfigValidationException>(() => BotConfig.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            null,
+            "Bot",
+            "prompt",
+            "friendly",
+            "openai",
+            "model",
+            EnabledTools.All,
+            BusinessHours.AlwaysOpen,
+            true));
+
+        Assert.Contains("único proveedor", exception.Message);
+        Assert.Contains("gemini", exception.Message);
     }
 }
