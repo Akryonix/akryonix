@@ -43,4 +43,49 @@ public class ProductTests
             attributes,
             true));
     }
+
+    [Fact]
+    public void Create_FieldsAtMaximumLength_ReturnsProduct()
+    {
+        var product = Product.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            new string('s', Product.MaxSkuLength),
+            new string('n', Product.MaxNameLength),
+            null,
+            0,
+            new string('c', Product.MaxCurrencyLength),
+            0,
+            "{}",
+            true);
+
+        Assert.Equal(Product.MaxSkuLength, product.Sku!.Length);
+        Assert.Equal(Product.MaxNameLength, product.Name.Length);
+        Assert.Equal(Product.MaxCurrencyLength, product.Currency.Length);
+    }
+
+    [Theory]
+    [InlineData("sku")]
+    [InlineData("name")]
+    [InlineData("currency")]
+    public void Create_FieldExceedsMaximumLength_ThrowsSpanishValidation(string field)
+    {
+        var sku = field == "sku" ? new string('s', Product.MaxSkuLength + 1) : "SKU";
+        var name = field == "name" ? new string('n', Product.MaxNameLength + 1) : "Pan";
+        var currency = field == "currency" ? new string('c', Product.MaxCurrencyLength + 1) : "USD";
+
+        var exception = Assert.Throws<ProductValidationException>(() => Product.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            sku,
+            name,
+            null,
+            0,
+            currency,
+            0,
+            "{}",
+            true));
+
+        Assert.Contains("no puede superar", exception.Message);
+    }
 }

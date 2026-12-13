@@ -113,6 +113,32 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
     }
 
     [Fact]
+    public async Task CreateBot_NameExceedsDatabaseLength_ReturnsBadRequestInSpanish()
+    {
+        using var client = factory.CreateAuthenticatedClient();
+        var request = new
+        {
+            ChannelId = (Guid?)null,
+            Name = new string('n', 121),
+            SystemPrompt = "Ayuda.",
+            Tone = "friendly",
+            LlmProvider = "gemini",
+            LlmModel = "gemini-2.5-flash",
+            EnabledTools = new { Catalog = true },
+            BusinessHours = new { },
+            IsActive = false,
+        };
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/tenants/{SandboxTenantId}/bots",
+            request,
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("120 caracteres", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task GetBot_WithAnotherTenant_ReturnsNotFound()
     {
         using var client = factory.CreateAuthenticatedClient();
@@ -195,6 +221,31 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
                 await factory.DeleteProductAsync(SandboxTenantId, productId);
             }
         }
+    }
+
+    [Fact]
+    public async Task CreateProduct_NameExceedsDatabaseLength_ReturnsBadRequestInSpanish()
+    {
+        using var client = factory.CreateAuthenticatedClient();
+        var request = new
+        {
+            Sku = "TOO-LONG-NAME",
+            Name = new string('n', 201),
+            Description = (string?)null,
+            PriceCents = 100,
+            Currency = "USD",
+            StockQuantity = 1,
+            Attributes = new { },
+            IsActive = true,
+        };
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/tenants/{SandboxTenantId}/products",
+            request,
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("200 caracteres", await response.Content.ReadAsStringAsync());
     }
 
     private static object ValidBotRequest(Guid? channelId, bool isActive) => new

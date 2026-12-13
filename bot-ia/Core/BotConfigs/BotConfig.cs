@@ -8,6 +8,18 @@ namespace Akryonix.BotIa.Core.BotConfigs;
 /// </summary>
 public sealed class BotConfig
 {
+    /// <summary>Límite de la columna <c>name</c>.</summary>
+    public const int MaxNameLength = 120;
+
+    /// <summary>Límite de la columna <c>tone</c>.</summary>
+    public const int MaxToneLength = 60;
+
+    /// <summary>Límite de la columna <c>llm_provider</c>.</summary>
+    public const int MaxLlmProviderLength = 50;
+
+    /// <summary>Límite de la columna <c>llm_model</c>.</summary>
+    public const int MaxLlmModelLength = 100;
+
     public const string DefaultName = "Default Bot";
     public const string DefaultTone = "friendly";
     public const string DefaultLlmProvider = "gemini";
@@ -74,17 +86,39 @@ public sealed class BotConfig
             Id = id,
             TenantId = tenantId,
             ChannelId = channelId,
-            Name = Required(name, "El nombre del bot es obligatorio."),
+            Name = Required(name, "El nombre del bot es obligatorio.", MaxNameLength, "nombre del bot"),
             SystemPrompt = Required(systemPrompt, "El prompt del sistema es obligatorio."),
-            Tone = Required(tone, "El tono es obligatorio."),
-            LlmProvider = Required(llmProvider, "El proveedor LLM es obligatorio."),
-            LlmModel = Required(llmModel, "El modelo LLM es obligatorio."),
+            Tone = Required(tone, "El tono es obligatorio.", MaxToneLength, "tono"),
+            LlmProvider = Required(
+                llmProvider,
+                "El proveedor LLM es obligatorio.",
+                MaxLlmProviderLength,
+                "proveedor LLM"),
+            LlmModel = Required(llmModel, "El modelo LLM es obligatorio.", MaxLlmModelLength, "modelo LLM"),
             EnabledTools = enabledTools,
             BusinessHours = businessHours,
             IsActive = isActive,
         };
     }
 
-    private static string Required(string value, string message) =>
-        string.IsNullOrWhiteSpace(value) ? throw new BotConfigValidationException(message) : value.Trim();
+    private static string Required(
+        string value,
+        string message,
+        int? maxLength = null,
+        string? fieldName = null)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new BotConfigValidationException(message);
+        }
+
+        var trimmed = value.Trim();
+        if (maxLength is not null && trimmed.Length > maxLength)
+        {
+            throw new BotConfigValidationException(
+                $"El {fieldName} no puede superar {maxLength} caracteres.");
+        }
+
+        return trimmed;
+    }
 }

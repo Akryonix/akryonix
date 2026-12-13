@@ -50,4 +50,56 @@ public class BotConfigTests
             BusinessHours.AlwaysOpen,
             true));
     }
+
+    [Fact]
+    public void Create_FieldsAtMaximumLength_ReturnsBot()
+    {
+        var bot = BotConfig.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            null,
+            new string('n', BotConfig.MaxNameLength),
+            "prompt",
+            new string('t', BotConfig.MaxToneLength),
+            new string('p', BotConfig.MaxLlmProviderLength),
+            new string('m', BotConfig.MaxLlmModelLength),
+            EnabledTools.All,
+            BusinessHours.AlwaysOpen,
+            true);
+
+        Assert.Equal(BotConfig.MaxNameLength, bot.Name.Length);
+        Assert.Equal(BotConfig.MaxToneLength, bot.Tone.Length);
+        Assert.Equal(BotConfig.MaxLlmProviderLength, bot.LlmProvider.Length);
+        Assert.Equal(BotConfig.MaxLlmModelLength, bot.LlmModel.Length);
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("tone")]
+    [InlineData("provider")]
+    [InlineData("model")]
+    public void Create_FieldExceedsMaximumLength_ThrowsSpanishValidation(string field)
+    {
+        var name = field == "name" ? new string('n', BotConfig.MaxNameLength + 1) : "Bot";
+        var tone = field == "tone" ? new string('t', BotConfig.MaxToneLength + 1) : "friendly";
+        var provider = field == "provider"
+            ? new string('p', BotConfig.MaxLlmProviderLength + 1)
+            : "gemini";
+        var model = field == "model" ? new string('m', BotConfig.MaxLlmModelLength + 1) : "model";
+
+        var exception = Assert.Throws<BotConfigValidationException>(() => BotConfig.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            null,
+            name,
+            "prompt",
+            tone,
+            provider,
+            model,
+            EnabledTools.All,
+            BusinessHours.AlwaysOpen,
+            true));
+
+        Assert.Contains("no puede superar", exception.Message);
+    }
 }

@@ -5,6 +5,15 @@ namespace Akryonix.BotIa.Core.Catalog;
 /// <summary>Producto del catálogo de un tenant.</summary>
 public sealed class Product
 {
+    /// <summary>Límite de la columna <c>sku</c>.</summary>
+    public const int MaxSkuLength = 80;
+
+    /// <summary>Límite de la columna <c>name</c>.</summary>
+    public const int MaxNameLength = 200;
+
+    /// <summary>Límite de la columna <c>currency</c>.</summary>
+    public const int MaxCurrencyLength = 10;
+
     public required Guid Id { get; init; }
 
     public required Guid TenantId { get; init; }
@@ -57,6 +66,13 @@ public sealed class Product
             throw new ProductValidationException("El nombre del producto es obligatorio.");
         }
 
+        var normalizedName = name.Trim();
+        if (normalizedName.Length > MaxNameLength)
+        {
+            throw new ProductValidationException(
+                $"El nombre del producto no puede superar {MaxNameLength} caracteres.");
+        }
+
         if (priceCents < 0)
         {
             throw new ProductValidationException("El precio en centavos no puede ser negativo.");
@@ -72,17 +88,31 @@ public sealed class Product
             throw new ProductValidationException("La moneda es obligatoria.");
         }
 
+        var normalizedSku = string.IsNullOrWhiteSpace(sku) ? null : sku.Trim();
+        if (normalizedSku?.Length > MaxSkuLength)
+        {
+            throw new ProductValidationException(
+                $"El SKU no puede superar {MaxSkuLength} caracteres.");
+        }
+
+        var normalizedCurrency = currency.Trim().ToUpperInvariant();
+        if (normalizedCurrency.Length > MaxCurrencyLength)
+        {
+            throw new ProductValidationException(
+                $"La moneda no puede superar {MaxCurrencyLength} caracteres.");
+        }
+
         ValidateAttributes(attributesJson);
 
         return new Product
         {
             Id = id,
             TenantId = tenantId,
-            Sku = string.IsNullOrWhiteSpace(sku) ? null : sku.Trim(),
-            Name = name.Trim(),
+            Sku = normalizedSku,
+            Name = normalizedName,
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             PriceCents = priceCents,
-            Currency = currency.Trim().ToUpperInvariant(),
+            Currency = normalizedCurrency,
             StockQuantity = stockQuantity,
             AttributesJson = attributesJson,
             IsActive = isActive,
