@@ -51,22 +51,33 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
     {
         using var client = factory.CreateAuthenticatedClient();
         var request = ValidBotRequest(channelId: null, isActive: false);
+        var botId = Guid.Empty;
 
-        var create = await client.PostAsJsonAsync(
-            $"/api/tenants/{SandboxTenantId}/bots",
-            request,
-            JsonOptions);
+        try
+        {
+            var create = await client.PostAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/bots",
+                request,
+                JsonOptions);
 
-        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
-        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
-        var botId = created.RootElement.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+            botId = created.RootElement.GetProperty("id").GetGuid();
 
-        var get = await client.GetAsync($"/api/tenants/{SandboxTenantId}/bots/{botId}");
+            var get = await client.GetAsync($"/api/tenants/{SandboxTenantId}/bots/{botId}");
 
-        Assert.Equal(HttpStatusCode.OK, get.StatusCode);
-        using var loaded = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
-        Assert.Equal("Bot API", loaded.RootElement.GetProperty("name").GetString());
-        Assert.Equal(SandboxTenantId, loaded.RootElement.GetProperty("tenant_id").GetGuid());
+            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+            using var loaded = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
+            Assert.Equal("Bot API", loaded.RootElement.GetProperty("name").GetString());
+            Assert.Equal(SandboxTenantId, loaded.RootElement.GetProperty("tenant_id").GetGuid());
+        }
+        finally
+        {
+            if (botId != Guid.Empty)
+            {
+                await factory.DeleteBotAsync(SandboxTenantId, botId);
+            }
+        }
     }
 
     [Fact]
@@ -131,6 +142,7 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
     {
         using var client = factory.CreateAuthenticatedClient();
         var sku = $"API-{Guid.NewGuid():N}";
+        var productId = Guid.Empty;
         var createRequest = new
         {
             Sku = sku,
@@ -143,36 +155,46 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
             IsActive = true,
         };
 
-        var create = await client.PostAsJsonAsync(
-            $"/api/tenants/{SandboxTenantId}/products",
-            createRequest,
-            JsonOptions);
-
-        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
-        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
-        var productId = created.RootElement.GetProperty("id").GetGuid();
-
-        var updateRequest = new
+        try
         {
-            Sku = sku,
-            Name = "Pan actualizado",
-            Description = "Actualizado por la prueba de API.",
-            PriceCents = 450,
-            Currency = "USD",
-            StockQuantity = 8,
-            Attributes = new { Size = "large" },
-            IsActive = true,
-        };
+            var create = await client.PostAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/products",
+                createRequest,
+                JsonOptions);
 
-        var update = await client.PutAsJsonAsync(
-            $"/api/tenants/{SandboxTenantId}/products/{productId}",
-            updateRequest,
-            JsonOptions);
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+            productId = created.RootElement.GetProperty("id").GetGuid();
 
-        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
-        using var updated = JsonDocument.Parse(await update.Content.ReadAsStringAsync());
-        Assert.Equal("Pan actualizado", updated.RootElement.GetProperty("name").GetString());
-        Assert.Equal(450, updated.RootElement.GetProperty("price_cents").GetInt32());
+            var updateRequest = new
+            {
+                Sku = sku,
+                Name = "Pan actualizado",
+                Description = "Actualizado por la prueba de API.",
+                PriceCents = 450,
+                Currency = "USD",
+                StockQuantity = 8,
+                Attributes = new { Size = "large" },
+                IsActive = true,
+            };
+
+            var update = await client.PutAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/products/{productId}",
+                updateRequest,
+                JsonOptions);
+
+            Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+            using var updated = JsonDocument.Parse(await update.Content.ReadAsStringAsync());
+            Assert.Equal("Pan actualizado", updated.RootElement.GetProperty("name").GetString());
+            Assert.Equal(450, updated.RootElement.GetProperty("price_cents").GetInt32());
+        }
+        finally
+        {
+            if (productId != Guid.Empty)
+            {
+                await factory.DeleteProductAsync(SandboxTenantId, productId);
+            }
+        }
     }
 
     private static object ValidBotRequest(Guid? channelId, bool isActive) => new
