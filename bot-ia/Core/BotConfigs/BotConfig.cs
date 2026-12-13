@@ -23,7 +23,7 @@ public sealed class BotConfig
     public const string DefaultName = "Default Bot";
     public const string DefaultTone = "friendly";
     public const string DefaultLlmProvider = "gemini";
-    public const string DefaultLlmModel = "gemini-2.5-flash";
+    public const string DefaultLlmModel = "gemini-3.5-flash-lite";
 
     public required Guid Id { get; init; }
 

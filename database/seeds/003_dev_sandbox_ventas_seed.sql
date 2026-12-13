@@ -92,7 +92,7 @@ VALUES (
     'Eres el asistente de ventas de Sandbox Ventas. Responde con claridad y usa el catalogo disponible.',
     'friendly',
     'gemini',
-    'gemini-2.5-flash',
+    'gemini-3.5-flash-lite',
     '{"catalog": true, "leads": true, "faq": true, "handoff": true}',
     '{}',
     '{}',

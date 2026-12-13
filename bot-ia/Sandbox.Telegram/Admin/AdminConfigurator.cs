@@ -22,7 +22,7 @@ public sealed class AdminConfigurator(
             "system_prompt": "texto",
             "tone": "texto",
             "llm_provider": "gemini",
-            "llm_model": "gemini-2.5-flash",
+            "llm_model": "gemini-3.5-flash-lite",
             "enabled_tools": {"catalog":true,"leads":true,"faq":true,"handoff":true},
             "business_hours": {},
             "is_active": true
