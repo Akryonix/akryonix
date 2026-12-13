@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Akryonix.BotIa.Api.Contracts;
-using Akryonix.BotIa.Api.Services;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
+using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
 using Microsoft.AspNetCore.Mvc;
 
@@ -96,7 +96,7 @@ public static class BotEndpoints
         Guid botId,
         [FromBody] PreviewRequest request,
         [FromServices] IBotConfigAdminRepository repository,
-        [FromServices] ILlmProvider llmProvider,
+        [FromServices] BotReplyGenerator replyGenerator,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Text))
@@ -112,21 +112,14 @@ public static class BotEndpoints
 
         try
         {
-            var response = await llmProvider.GenerateAsync(
-                new LlmRequest(
-                    bot.LlmProvider,
-                    bot.LlmModel,
-                    bot.SystemPrompt,
-                    bot.Tone,
-                    request.Text.Trim()),
-                cancellationToken);
+            var response = await replyGenerator.GenerateAsync(bot, request.Text.Trim(), cancellationToken);
             return Results.Ok(new PreviewResponse(response.Text, response.InputTokens, response.OutputTokens));
         }
-        catch (LlmProviderUnavailableException exception)
+        catch (LlmProviderException exception)
         {
             return Results.Json(
                 new ApiError(exception.Message),
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+                statusCode: StatusCodes.Status502BadGateway);
         }
     }
 

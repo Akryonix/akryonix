@@ -1,0 +1,28 @@
+using System.Net;
+using System.Text;
+
+namespace Akryonix.BotIa.Infrastructure.Tests.Fakes;
+
+/// <summary>Intercepta una llamada HTTP y devuelve una respuesta JSON configurada.</summary>
+public sealed class RecordingHttpMessageHandler(string responseJson) : HttpMessageHandler
+{
+    public Uri? RequestUri { get; private set; }
+
+    public string? ApiKey { get; private set; }
+
+    public string? RequestBody { get; private set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        RequestUri = request.RequestUri;
+        ApiKey = request.Headers.GetValues("x-goog-api-key").Single();
+        RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(responseJson, Encoding.UTF8, "application/json"),
+        };
+    }
+}

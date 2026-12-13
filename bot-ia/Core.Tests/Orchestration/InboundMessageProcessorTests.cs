@@ -23,10 +23,17 @@ public class InboundMessageProcessorTests
     private readonly FakeMessageSender _sender = new();
     private readonly FakeMessageRepository _messages = new();
     private readonly FakeLlmProvider _llm = new();
+    private readonly FakeProductCatalogReader _products = new();
     private readonly FixedTimeProvider _clock = new(MondayInHours);
 
     private InboundMessageProcessor CreateProcessor() =>
-        new(_bots, _conversations, _messages, _sender, _llm, _clock);
+        new(
+            _bots,
+            _conversations,
+            _messages,
+            _sender,
+            new BotReplyGenerator(_products, _llm),
+            _clock);
 
     private static IncomingTextMessage Message(DateTimeOffset receivedAt, string text = "Hola") =>
         new(TenantId, ChannelId, ContactId, text, receivedAt);
@@ -54,6 +61,7 @@ public class InboundMessageProcessorTests
             TenantId = TenantId,
             ChannelId = ChannelId,
             SystemPrompt = "Eres el asistente de Demo Quito.",
+            EnabledTools = new EnabledTools(Catalog: false, Leads: true, Faq: true, Handoff: true),
             BusinessHours = hours ?? BusinessHours.AlwaysOpen,
         };
 

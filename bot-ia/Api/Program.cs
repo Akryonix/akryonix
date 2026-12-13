@@ -1,10 +1,11 @@
 using System.Text.Json;
 using Akryonix.BotIa.Api.Auth;
 using Akryonix.BotIa.Api.Endpoints;
-using Akryonix.BotIa.Api.Services;
 using Akryonix.BotIa.Core.Abstractions;
+using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
 using Akryonix.BotIa.Infrastructure.Catalog;
+using Akryonix.BotIa.Infrastructure.Llm;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -39,7 +40,16 @@ builder.Services.AddSingleton(serviceProvider =>
 builder.Services.AddScoped<IBotConfigRepository, PostgresBotConfigRepository>();
 builder.Services.AddScoped<IBotConfigAdminRepository, PostgresBotConfigRepository>();
 builder.Services.AddScoped<IProductRepository, PostgresProductRepository>();
-builder.Services.AddSingleton<ILlmProvider, UnavailableLlmProvider>();
+builder.Services.AddScoped<IProductCatalogReader, PostgresProductRepository>();
+builder.Services.AddScoped<BotReplyGenerator>();
+builder.Services.AddSingleton(new GeminiOptions
+{
+    ApiKey = builder.Configuration["Gemini:ApiKey"] ?? string.Empty,
+});
+builder.Services.AddHttpClient<ILlmProvider, GeminiLlmProvider>(client =>
+{
+    client.BaseAddress = new Uri(GeminiLlmProvider.BaseAddress);
+});
 
 var app = builder.Build();
 

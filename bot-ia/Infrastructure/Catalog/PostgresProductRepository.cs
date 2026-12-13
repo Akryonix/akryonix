@@ -7,7 +7,9 @@ using NpgsqlTypes;
 namespace Akryonix.BotIa.Infrastructure.Catalog;
 
 /// <summary>Repositorio PostgreSQL del catÃ¡logo, aislado por tenant mediante RLS.</summary>
-public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) : IProductRepository
+public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
+    IProductRepository,
+    IProductCatalogReader
 {
     private const string SelectAll = """
         SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
@@ -22,6 +24,14 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) : IPr
                attributes::text, is_active, created_at, updated_at
         FROM products
         WHERE tenant_id = @tenant_id AND id = @id
+        """;
+
+    private const string SelectActive = """
+        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+               attributes::text, is_active, created_at, updated_at
+        FROM products
+        WHERE tenant_id = @tenant_id AND is_active
+        ORDER BY name, id
         """;
 
     private const string Insert = """
@@ -52,10 +62,21 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) : IPr
 
     public async Task<IReadOnlyList<Product>> GetAllAsync(
         Guid tenantId,
+        CancellationToken cancellationToken) =>
+        await QueryManyAsync(tenantId, SelectAll, cancellationToken);
+
+    public async Task<IReadOnlyList<Product>> GetActiveByTenantAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken) =>
+        await QueryManyAsync(tenantId, SelectActive, cancellationToken);
+
+    private async Task<IReadOnlyList<Product>> QueryManyAsync(
+        Guid tenantId,
+        string sql,
         CancellationToken cancellationToken)
     {
         await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
-        await using var command = scope.CreateCommand(SelectAll);
+        await using var command = scope.CreateCommand(sql);
         command.Parameters.AddWithValue("tenant_id", tenantId);
 
         var products = new List<Product>();

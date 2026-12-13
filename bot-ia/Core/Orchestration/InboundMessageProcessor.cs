@@ -18,8 +18,8 @@ namespace Akryonix.BotIa.Core.Orchestration;
 /// </list>
 /// <para>
 /// Pendiente (AGENTS.md §7): reglas de traspaso a humano y detección de leads.
-/// Todavía no usa <see cref="EnabledTools"/> (catálogo y FAQ) para armar el contexto de la IA,
-/// ni calcula el costo de la IA (<c>estimated_cost_micros</c> queda en 0).
+/// Todavía no usa FAQ para armar el contexto ni calcula el costo de la IA
+/// (<c>estimated_cost_micros</c> queda en 0).
 /// </para>
 /// </summary>
 public sealed class InboundMessageProcessor(
@@ -27,7 +27,7 @@ public sealed class InboundMessageProcessor(
     IConversationRepository conversationRepository,
     IMessageRepository messageRepository,
     IMessageSender messageSender,
-    ILlmProvider llmProvider,
+    BotReplyGenerator replyGenerator,
     TimeProvider timeProvider)
 {
     public async Task<InboundProcessingResult> ProcessAsync(
@@ -99,9 +99,7 @@ public sealed class InboundMessageProcessor(
         }
 
         // 6. Responder con IA.
-        var llmResponse = await llmProvider.GenerateAsync(
-            new LlmRequest(bot.LlmProvider, bot.LlmModel, bot.SystemPrompt, bot.Tone, message.Text),
-            cancellationToken);
+        var llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, cancellationToken);
 
         conversation = await SendAndStoreAsync(
             conversation, llmResponse.Text, MessageSenderType.Bot, llmResponse, cancellationToken);

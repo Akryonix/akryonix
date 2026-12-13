@@ -17,11 +17,13 @@ Guarda la conexiÃ³n del usuario de aplicaciÃ³n y una API key de desarrollo e
 ```powershell
 dotnet user-secrets set --project bot-ia/Api "ConnectionStrings:Akryonix" "Host=localhost;Port=5433;Database=akryonix;Username=akryonix_api;Password=akryonix_api_dev"
 dotnet user-secrets set --project bot-ia/Api "Api:ApiKey" "local-development-key"
+dotnet user-secrets set --project bot-ia/Api "Gemini:ApiKey" "tu-api-key-de-gemini"
 ```
 
 La autenticaciÃ³n mediante `X-Api-Key` es provisional para el piloto. No reemplaza la futura
-autenticaciÃ³n de usuarios del panel. El valor tambiÃ©n puede configurarse con las variables
-`ConnectionStrings__Akryonix` y `Api__ApiKey`; `appsettings.json` no contiene secretos.
+autenticaciÃ³n de usuarios del panel. Los valores tambiÃ©n pueden configurarse con las variables
+`ConnectionStrings__Akryonix`, `Api__ApiKey` y `Gemini__ApiKey`; `appsettings.json` no contiene
+secretos.
 
 Inicia la API:
 
@@ -51,7 +53,8 @@ repositorio impiden tener dos bots activos para el mismo canal o dos bots por de
 Los campos `enabled_tools`, `business_hours` y `attributes` son objetos JSON. Los nombres del
 contrato usan `snake_case`.
 
-La vista previa devolverÃ¡ `503` hasta configurar el proveedor Gemini del Paso 3.
+La vista previa usa Gemini por REST y no guarda conversaciones. Si el bot tiene `catalog`
+habilitado, incluye sus productos activos en el contexto enviado al modelo.
 
 ## OpenAPI
 
