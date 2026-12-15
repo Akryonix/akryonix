@@ -123,6 +123,105 @@ public class GeminiLlmProviderTests
         Assert.Contains("HTTP 400", exception.Message);
     }
 
+    [Fact]
+    public async Task GenerateAsync_WithHistory_SendsTurnsInOrderWithModelRoleAndCurrentMessageLast()
+    {
+        var handler = new RecordingHttpMessageHandler(ResponseJson);
+        var provider = CreateProvider(handler);
+
+        await provider.GenerateAsync(
+            Request() with
+            {
+                UserMessage = "¿Y cuánto cuesta?",
+                History =
+                [
+                    new LlmChatTurn(LlmChatRole.User, "¿Tienen pan integral?"),
+                    new LlmChatTurn(LlmChatRole.Assistant, "Sí, tenemos pan integral."),
+                ],
+            },
+            CancellationToken.None);
+
+        Assert.Equal(
+            new[]
+            {
+                ("user", "¿Tienen pan integral?"),
+                ("model", "Sí, tenemos pan integral."),
+                ("user", "¿Y cuánto cuesta?"),
+            },
+            SentContents(handler));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ConsecutiveTurnsOfSameRole_AreMergedSoRolesAlternate()
+    {
+        var handler = new RecordingHttpMessageHandler(ResponseJson);
+        var provider = CreateProvider(handler);
+
+        await provider.GenerateAsync(
+            Request() with
+            {
+                UserMessage = "¿Siguen ahí?",
+                History =
+                [
+                    new LlmChatTurn(LlmChatRole.User, "Hola"),
+                    new LlmChatTurn(LlmChatRole.Assistant, "Hola, ¿en qué te ayudo?"),
+                    new LlmChatTurn(LlmChatRole.Assistant, "Atendemos de 8:00 a 18:00."),
+                    new LlmChatTurn(LlmChatRole.User, "Quiero pan"),
+                ],
+            },
+            CancellationToken.None);
+
+        Assert.Equal(
+            new[]
+            {
+                ("user", "Hola"),
+                ("model", "Hola, ¿en qué te ayudo?\n\nAtendemos de 8:00 a 18:00."),
+                ("user", "Quiero pan\n\n¿Siguen ahí?"),
+            },
+            SentContents(handler));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_HistoryStartingWithModel_DropsLeadingModelTurns()
+    {
+        var handler = new RecordingHttpMessageHandler(ResponseJson);
+        var provider = CreateProvider(handler);
+
+        await provider.GenerateAsync(
+            Request() with
+            {
+                UserMessage = "Gracias",
+                History =
+                [
+                    new LlmChatTurn(LlmChatRole.Assistant, "Respuesta antigua sin su pregunta."),
+                    new LlmChatTurn(LlmChatRole.User, "¿Abren hoy?"),
+                    new LlmChatTurn(LlmChatRole.Assistant, "Sí, hasta las 18:00."),
+                ],
+            },
+            CancellationToken.None);
+
+        Assert.Equal(
+            new[]
+            {
+                ("user", "¿Abren hoy?"),
+                ("model", "Sí, hasta las 18:00."),
+                ("user", "Gracias"),
+            },
+            SentContents(handler));
+    }
+
+    /// <summary>Lee los turnos (<c>role</c>, texto) que se enviaron a Gemini en <c>contents</c>.</summary>
+    private static (string Role, string Text)[] SentContents(RecordingHttpMessageHandler handler)
+    {
+        using var body = JsonDocument.Parse(handler.RequestBody!);
+        return body.RootElement.GetProperty("contents")
+            .EnumerateArray()
+            .Select(content => (
+                content.GetProperty("role").GetString()!,
+                content.GetProperty("parts")[0].GetProperty("text").GetString()!))
+            .ToArray();
+    }
+
     private static GeminiLlmProvider CreateProvider(HttpMessageHandler handler)
     {
         var client = new HttpClient(handler)

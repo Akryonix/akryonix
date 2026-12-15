@@ -14,7 +14,8 @@ namespace Akryonix.BotIa.Core.Orchestration;
 ///   <item>Si la atiende un humano, el bot no responde.</item>
 ///   <item>Verifica la ventana de 24 horas antes de enviar un mensaje libre.</item>
 ///   <item>Aplica el horario: responder, responder sin traspaso o enviar el mensaje de fuera de horario.</item>
-///   <item>Consulta a la IA, envía la respuesta y la guarda con sus tokens.</item>
+///   <item>Consulta a la IA con los últimos mensajes de la conversación como historial, envía la
+///   respuesta y la guarda con sus tokens.</item>
 /// </list>
 /// <para>
 /// Pendiente (AGENTS.md §7): reglas de traspaso a humano y detección de leads.
@@ -50,15 +51,15 @@ public sealed class InboundMessageProcessor(
         // 2. Ubicar la conversación, guardarla y guardar el mensaje del cliente.
         var conversation = await ResolveConversationAsync(message, bot, cancellationToken);
 
-        var inboundStored = await messageRepository.AddAsync(
-            Message.InboundText(
-                Guid.CreateVersion7(),
-                conversation.TenantId,
-                conversation.Id,
-                message.Text,
-                message.ExternalMessageId,
-                message.ReceivedAt),
-            cancellationToken);
+        var inbound = Message.InboundText(
+            Guid.CreateVersion7(),
+            conversation.TenantId,
+            conversation.Id,
+            message.Text,
+            message.ExternalMessageId,
+            message.ReceivedAt);
+
+        var inboundStored = await messageRepository.AddAsync(inbound, cancellationToken);
 
         if (!inboundStored)
         {
@@ -98,8 +99,9 @@ public sealed class InboundMessageProcessor(
                 InboundProcessingOutcome.OutOfHoursMessageSent, conversation, ReplyText: outOfHoursMessage);
         }
 
-        // 6. Responder con IA.
-        var llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, cancellationToken);
+        // 6. Responder con IA, con los mensajes anteriores de la conversación como historial.
+        var history = await LoadHistoryAsync(conversation, inbound.Id, cancellationToken);
+        var llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, history, cancellationToken);
 
         conversation = await SendAndStoreAsync(
             conversation, llmResponse.Text, MessageSenderType.Bot, llmResponse, cancellationToken);
@@ -110,6 +112,21 @@ public sealed class InboundMessageProcessor(
             ReplyText: llmResponse.Text,
             HandoffAllowed: action == AvailabilityAction.RespondNormally,
             LlmResponse: llmResponse);
+    }
+
+    /// <summary>
+    /// Lee los últimos mensajes de la conversación, sin el mensaje que se está respondiendo.
+    /// Se pide uno más del máximo porque el mensaje actual ya está guardado.
+    /// </summary>
+    private async Task<IReadOnlyList<LlmChatTurn>> LoadHistoryAsync(
+        Conversation conversation,
+        Guid currentMessageId,
+        CancellationToken cancellationToken)
+    {
+        var recent = await messageRepository.ListRecentByConversationAsync(
+            conversation.TenantId, conversation.Id, ConversationHistory.MaxMessages + 1, cancellationToken);
+
+        return ConversationHistory.ToTurns(recent.Where(stored => stored.Id != currentMessageId));
     }
 
     private async Task<InboundProcessingResult> DuplicateAsync(

@@ -52,6 +52,43 @@ public class PostgresMessageRepositoryTests(DatabaseFixture database)
     }
 
     [Fact]
+    public async Task ListRecentByConversationAsync_ReturnsTheLastMessagesFromOldestToNewest()
+    {
+        await using var contact = await CreateQuitoContactAsync();
+        var conversation = await CreateConversationAsync(contact);
+        var repository = CreateRepository();
+
+        for (var i = 1; i <= 5; i++)
+        {
+            await repository.AddAsync(
+                Message.InboundText(
+                    Guid.NewGuid(), conversation.TenantId, conversation.Id, $"Mensaje {i}", null, T0.AddSeconds(i)),
+                CancellationToken.None);
+        }
+
+        var recent = await repository.ListRecentByConversationAsync(
+            conversation.TenantId, conversation.Id, limit: 3, CancellationToken.None);
+
+        Assert.Equal(new[] { "Mensaje 3", "Mensaje 4", "Mensaje 5" }, recent.Select(m => m.Content));
+    }
+
+    [Fact]
+    public async Task ListRecentByConversationAsync_FromAnotherTenant_ReturnsEmpty()
+    {
+        await using var contact = await CreateQuitoContactAsync();
+        var conversation = await CreateConversationAsync(contact);
+        var repository = CreateRepository();
+        await repository.AddAsync(
+            Message.InboundText(Guid.NewGuid(), conversation.TenantId, conversation.Id, "Hola", null, T0),
+            CancellationToken.None);
+
+        var recent = await repository.ListRecentByConversationAsync(
+            SeedData.CaracasTenantId, conversation.Id, limit: 10, CancellationToken.None);
+
+        Assert.Empty(recent);
+    }
+
+    [Fact]
     public async Task AddAsync_SameExternalIdTwice_SecondIsIgnored()
     {
         await using var contact = await CreateQuitoContactAsync();

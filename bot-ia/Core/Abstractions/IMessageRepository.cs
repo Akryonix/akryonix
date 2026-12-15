@@ -19,4 +19,11 @@ public interface IMessageRepository
     /// <summary>Mensajes de una conversación, del más antiguo al más reciente.</summary>
     Task<IReadOnlyList<Message>> ListByConversationAsync(
         Guid tenantId, Guid conversationId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Devuelve los últimos <paramref name="limit"/> mensajes de la conversación, ordenados del más
+    /// antiguo al más reciente. Se usa para armar el historial que se envía a la IA.
+    /// </summary>
+    Task<IReadOnlyList<Message>> ListRecentByConversationAsync(
+        Guid tenantId, Guid conversationId, int limit, CancellationToken cancellationToken);
 }
