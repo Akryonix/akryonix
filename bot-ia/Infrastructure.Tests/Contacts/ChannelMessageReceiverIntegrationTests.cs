@@ -1,6 +1,7 @@
 using Akryonix.BotIa.Core.Messages;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
+using Akryonix.BotIa.Infrastructure.Catalog;
 using Akryonix.BotIa.Infrastructure.Contacts;
 using Akryonix.BotIa.Infrastructure.Conversations;
 using Akryonix.BotIa.Infrastructure.Messages;
@@ -32,7 +33,9 @@ public class ChannelMessageReceiverIntegrationTests(DatabaseFixture database)
                 new PostgresConversationRepository(database.DataSource),
                 messages,
                 sender,
-                new FixedReplyLlmProvider(),
+                new BotReplyGenerator(
+                    new PostgresProductRepository(database.DataSource),
+                    new FixedReplyLlmProvider()),
                 new FixedTimeProvider(MondayInHours)));
 
         var externalUserId = $"test-{Guid.NewGuid():N}";

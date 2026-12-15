@@ -1,5 +1,11 @@
 <Solution>
   <Folder Name="/bot-ia/" />
+  <Folder Name="/bot-ia/Api.Tests/">
+    <Project Path="bot-ia/Api.Tests/Akryonix.BotIa.Api.Tests.csproj" />
+  </Folder>
+  <Folder Name="/bot-ia/Api/">
+    <Project Path="bot-ia/Api/Akryonix.BotIa.Api.csproj" />
+  </Folder>
   <Folder Name="/bot-ia/Core.Tests/">
     <Project Path="bot-ia/Core.Tests/Akryonix.BotIa.Core.Tests.csproj" />
   </Folder>
@@ -11,5 +17,8 @@
   </Folder>
   <Folder Name="/bot-ia/Infrastructure/">
     <Project Path="bot-ia/Infrastructure/Akryonix.BotIa.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/bot-ia/Sandbox.Telegram/">
+    <Project Path="bot-ia/Sandbox.Telegram/Akryonix.BotIa.Sandbox.Telegram.csproj" />
   </Folder>
 </Solution>

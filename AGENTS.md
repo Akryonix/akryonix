@@ -14,8 +14,9 @@ trabaje en este repositorio (Claude, Codex, Copilot, Gemini, Kilo Code, Cursor u
 
 **Akryonix** es una plataforma SaaS multi-tenant de IA para automatización comercial,
 atención al cliente y CRM. El primer producto es **BotIA**: un asistente conversacional
-sobre **WhatsApp Cloud API** que se adapta a cada negocio **por configuración**
-(tabla `bot_configs`), no por rubro.
+que se adapta a cada negocio **por configuración** (tabla `bot_configs`), no por rubro.
+El piloto arranca en **Telegram**; después vienen los canales de Meta (WhatsApp Cloud API,
+Instagram, Messenger). Ver §6.10.
 
 Capacidades de BotIA (habilitables por bot con `enabled_tools`):
 
@@ -34,13 +35,18 @@ migraciones en `database/migrations/`.
 | Capa | Tecnología |
 | :--- | :--- |
 | Backend | C# / ASP.NET Core, **.NET 10 (LTS)**. SDK fijado en `global.json` (10.0.402). |
-| Pruebas | xUnit |
-| Base de datos | PostgreSQL 16+ con `pgcrypto` y `pgvector` 0.8+ |
+| Pruebas | xUnit; `Microsoft.AspNetCore.Mvc.Testing` para pruebas de la Api |
+| Base de datos | PostgreSQL 16+ con `pgcrypto` y `pgvector` 0.8+ (Docker local: `infra/docker-compose.yml`) |
+| Acceso a datos | Npgsql (sin EF Core) |
+| IA | Gemini (API REST `generateContent`); único proveedor aceptado en el piloto |
 | Frontend | Next.js (TypeScript) — carpeta `web/` (aún no existe) |
 | Infraestructura | DigitalOcean + Docker, CI/CD con GitHub Actions |
 
 No cambies la versión de .NET ni el `global.json` sin acuerdo explícito del equipo.
 No uses versiones preview o RC.
+
+Paquetes NuGet aprobados: `Npgsql`, `Microsoft.AspNetCore.OpenApi`,
+`Microsoft.AspNetCore.Mvc.Testing` y los de xUnit. Cualquier otro necesita aprobación (§12).
 
 ---
 
@@ -52,11 +58,15 @@ akryonix/
 ├── Akryonix.slnx           # Solución .NET
 ├── global.json             # Versión fija del SDK
 ├── database/               # Migraciones, seeds y documentación de la BD
+├── infra/                  # docker-compose de PostgreSQL para desarrollo
 ├── bot-ia/
-│   ├── Core/               # Akryonix.BotIa.Core — reglas de negocio (biblioteca de clases)
-│   ├── Core.Tests/         # Akryonix.BotIa.Core.Tests — pruebas xUnit de Core
-│   ├── Infrastructure/     # (pendiente) repositorios, cola, cifrado, adaptadores LLM/Meta
-│   └── Api/                # (pendiente) webhooks de Meta, endpoints REST, OpenAPI
+│   ├── Core/                   # Akryonix.BotIa.Core — reglas de negocio (biblioteca de clases)
+│   ├── Core.Tests/             # Pruebas xUnit de Core (sin red ni base)
+│   ├── Infrastructure/         # Repositorios PostgreSQL y adaptador de Gemini
+│   ├── Infrastructure.Tests/   # Pruebas de integración contra PostgreSQL local
+│   ├── Api/                    # Endpoints REST de configuración (bots, productos), OpenAPI
+│   ├── Api.Tests/              # Pruebas de la Api (servidor en memoria + PostgreSQL local)
+│   └── Sandbox.Telegram/       # Mock de consola para probar el bot en Telegram (no se despliega)
 ├── shared/                 # (pendiente) multi-tenancy, auth, planes, suscripciones
 └── web/                    # (pendiente) panel en Next.js
 ```
@@ -85,11 +95,23 @@ Api ──► Core ◄── Infrastructure
 - Convierte los JSONB de la base en los modelos de Core.
 
 ### Api (`bot-ia/Api`)
-- Punto de entrada: recibe webhooks, valida la firma, guarda el evento, encola el job y
-  responde `200 OK`. **No contiene reglas de negocio.**
+- Punto de entrada HTTP. **No contiene reglas de negocio**: valida la entrada, llama a Core
+  o a los repositorios y traduce errores a códigos HTTP (400 validación, 404 no existe,
+  409 conflicto, 502 falla del proveedor de IA). Mensajes de error en español.
+- Hoy expone la configuración que usa el panel de Manuel:
+  `/api/tenants/{tenantId}/bots` (GET, POST, PUT, `POST /{botId}/preview`) y
+  `/api/tenants/{tenantId}/products` (GET, POST, PUT). JSON en `snake_case`.
+  Documento OpenAPI en `/openapi/v1.json`.
+- Pendiente: webhooks de Meta (validar firma, guardar evento, encolar job, `200 OK`).
 
-### Core.Tests (`bot-ia/Core.Tests`)
-- Pruebas unitarias de Core. Nunca se despliega.
+### Sandbox.Telegram (`bot-ia/Sandbox.Telegram`)
+- Aplicación de consola para probar el bot con Telegram (long polling). Nunca se despliega.
+- `/admin` configura el bot conversando (Gemini propone un plan JSON y se aplica a través
+  de la Api); `/cliente` simula a un cliente. Los administradores se autorizan por el id del
+  usuario de Telegram (`from.id`), no por el chat.
+
+### Proyectos de pruebas
+- `Core.Tests`, `Infrastructure.Tests`, `Api.Tests`. Nunca se despliegan.
 
 ---
 
@@ -205,6 +227,27 @@ Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
 - Para después del piloto: cierre automático por inactividad, devolver al bot si el asesor
   no responde y reabrir si el cliente escribe poco después de cerrar.
 
+### 6.10 Canales
+- Orden acordado: **Telegram primero** (`channels.type = 'telegram'`, migración 003), luego
+  WhatsApp, Instagram y Messenger.
+- El id externo de un mensaje de Telegram es `"{chatId}:{messageId}"` (único por canal).
+- Las reglas de §6.6 (ventana de 24 h) son solo de WhatsApp.
+
+### 6.11 Tipos de bot (plantillas)
+- Hay **un solo motor**; el tipo de bot (ventas, citas, …) sale de la configuración
+  (`system_prompt` y `enabled_tools`), no de proyectos ni clases separadas por tipo.
+- Primero se construye **Ventas** (catálogo). Citas llegará después como una herramienta nueva.
+- Con `catalog = true`, el catálogo activo del tenant se agrega al prompt del sistema.
+
+### 6.12 Autenticación provisional de la Api
+- Solo para el piloto: encabezado `X-Api-Key`, comparado en tiempo constante. Si la clave no
+  está configurada, la Api rechaza todo (fail-closed). `/openapi/v1.json` es público.
+- La clave vive en `dotnet user-secrets` o variables de entorno (`Api__ApiKey`), nunca en el
+  repositorio. Se reemplazará por autenticación real por usuario y tenant.
+- La Api se conecta siempre como `akryonix_api` (rol con RLS), nunca como `postgres` ni como
+  el dueño de las tablas.
+- CORS permite solo `http://localhost:3000` (panel en desarrollo).
+
 ---
 
 ## 7. Decisiones pendientes — NO implementar hasta que estén definidas
@@ -243,6 +286,9 @@ Si una tarea requiere alguno de estos puntos, detente y pide la definición.
   parámetro (`DateTimeOffset`) para que sea comprobable en pruebas.
 - Las pruebas de Core no dependen de red, de PostgreSQL ni de servicios externos: deben
   pasar en un entorno sin internet.
+- `Infrastructure.Tests` y `Api.Tests` necesitan el PostgreSQL local de `infra/` con las
+  migraciones y seeds aplicados. Deben limpiar lo que crean y nunca llamar a Gemini real:
+  el proveedor de IA se reemplaza por uno falso.
 - Antes de dar un cambio por terminado, corre los comandos de la sección 9.1 sin errores.
 
 ### 9.1 Comandos de verificación

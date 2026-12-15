@@ -15,6 +15,7 @@ public class ChannelMessageReceiverTests
     private readonly FakeConversationRepository _conversations = new();
     private readonly FakeMessageRepository _messages = new();
     private readonly FakeMessageSender _sender = new();
+    private readonly FakeProductCatalogReader _products = new();
 
     public ChannelMessageReceiverTests()
     {
@@ -29,7 +30,12 @@ public class ChannelMessageReceiverTests
 
     private ChannelMessageReceiver CreateReceiver() =>
         new(_contacts, new InboundMessageProcessor(
-            _bots, _conversations, _messages, _sender, new FakeLlmProvider(), new FixedTimeProvider(MondayInHours)));
+            _bots,
+            _conversations,
+            _messages,
+            _sender,
+            new BotReplyGenerator(_products, new FakeLlmProvider()),
+            new FixedTimeProvider(MondayInHours)));
 
     private static IncomingChannelTextMessage Message(
         string externalUserId = "593991234567",

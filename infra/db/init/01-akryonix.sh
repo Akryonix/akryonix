@@ -16,8 +16,10 @@ run_sql() {
 
 run_sql migrations/001_initial_schema.sql
 run_sql migrations/002_bot_phase.sql
+run_sql migrations/003_telegram_channel.sql
 run_sql seeds/001_initial_seed.sql
 run_sql seeds/002_dev_bot_configs_seed.sql
+run_sql seeds/003_dev_sandbox_ventas_seed.sql
 
 echo "==> Creando el usuario de la aplicación akryonix_api"
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \

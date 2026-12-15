@@ -2,6 +2,7 @@ using Akryonix.BotIa.Core.Conversations;
 using Akryonix.BotIa.Core.Messages;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
+using Akryonix.BotIa.Infrastructure.Catalog;
 using Akryonix.BotIa.Infrastructure.Conversations;
 using Akryonix.BotIa.Infrastructure.Messages;
 using Akryonix.BotIa.Infrastructure.Tests.Database;
@@ -34,7 +35,9 @@ public class InboundMessageProcessorIntegrationTests(DatabaseFixture database)
             conversations,
             messages,
             sender,
-            new FixedReplyLlmProvider(),
+            new BotReplyGenerator(
+                new PostgresProductRepository(database.DataSource),
+                new FixedReplyLlmProvider()),
             new FixedTimeProvider(MondayInHours));
 
         var result = await processor.ProcessAsync(new IncomingTextMessage(
