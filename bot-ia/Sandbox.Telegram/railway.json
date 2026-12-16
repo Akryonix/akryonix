@@ -1,0 +1,13 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "bot-ia/Sandbox.Telegram/Dockerfile",
+    "watchPatterns": ["/bot-ia/Core/**", "/bot-ia/Infrastructure/**", "/bot-ia/Sandbox.Telegram/**"]
+  },
+  "deploy": {
+    "numReplicas": 1,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 10
+  }
+}

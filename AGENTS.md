@@ -39,8 +39,8 @@ migraciones en `database/migrations/`.
 | Base de datos | PostgreSQL 16+ con `pgcrypto` y `pgvector` 0.8+ (Docker local: `infra/docker-compose.yml`) |
 | Acceso a datos | Npgsql (sin EF Core) |
 | IA | Gemini (API REST `generateContent`); único proveedor aceptado en el piloto |
-| Frontend | Next.js (TypeScript) — carpeta `web/` (aún no existe) |
-| Infraestructura | DigitalOcean + Docker, CI/CD con GitHub Actions |
+| Frontend | Next.js (TypeScript) — carpeta `web/` (panel de Manuel) |
+| Infraestructura | Pruebas: **Railway** con Docker (§6.14, `infra/railway/README.md`). Servidor propio (DigitalOcean) más adelante |
 
 No cambies la versión de .NET ni el `global.json` sin acuerdo explícito del equipo.
 No uses versiones preview o RC.
@@ -58,7 +58,7 @@ akryonix/
 ├── Akryonix.slnx           # Solución .NET
 ├── global.json             # Versión fija del SDK
 ├── database/               # Migraciones, seeds y documentación de la BD
-├── infra/                  # docker-compose de PostgreSQL para desarrollo
+├── infra/                  # docker-compose local y `railway/` (despliegue de pruebas)
 ├── bot-ia/
 │   ├── Core/                   # Akryonix.BotIa.Core — reglas de negocio (biblioteca de clases)
 │   ├── Core.Tests/             # Pruebas xUnit de Core (sin red ni base)
@@ -216,8 +216,8 @@ Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
 ```
 
 - Toda conversación nace en `bot` cuando el cliente escribe y no tiene una abierta.
-- `bot` → `human`: cuando un operador toma el chat (las demás condiciones de traspaso siguen
-  pendientes, §7). En `human` **el bot no responde**.
+- `bot` → `human`: cuando un operador toma el chat (las demás condiciones de traspaso están
+  definidas en §7.1, aún sin implementar). En `human` **el bot no responde**.
 - `human` → `bot`: permitido; se quita el asesor asignado.
 - `bot` o `human` → `closed`: permitido.
 - `closed` es final: no se reabre. Si el cliente vuelve a escribir, se crea una
@@ -246,7 +246,8 @@ Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
   repositorio. Se reemplazará por autenticación real por usuario y tenant.
 - La Api se conecta siempre como `akryonix_api` (rol con RLS), nunca como `postgres` ni como
   el dueño de las tablas.
-- CORS permite solo `http://localhost:3000` (panel en desarrollo).
+- CORS: orígenes en `Cors:AllowedOrigins` / `Cors__AllowedOrigins`, separados por coma; por
+  defecto solo `http://localhost:3000` (panel en desarrollo).
 
 ### 6.13 Memoria de conversación
 - Antes de responder, el bot envía a la IA los últimos mensajes de la **misma conversación**
@@ -258,14 +259,41 @@ Estados: `bot`, `human`, `closed` (CHECK `ck_conversations_status`).
 - La vista previa de la Api (`/preview`) no usa historial.
 - El historial sale de la tabla `messages`; no se guarda en otro lugar.
 
+### 6.14 Entorno de pruebas en Railway
+- Un proyecto con tres servicios: `pgvector` (PostgreSQL + pgvector), `Api` (dominio público)
+  y `Sandbox.Telegram` (sin dominio, long polling). Guía: `infra/railway/README.md`.
+- Cada servicio se construye con su `Dockerfile` y su `railway.json` (`bot-ia/Api/`,
+  `bot-ia/Sandbox.Telegram/`). La Api escucha en el puerto de la variable `PORT`.
+- La configuración va en **variables de Railway** (`ConnectionStrings__Akryonix`,
+  `Api__ApiKey`, `Gemini__ApiKey`, `Telegram__…`), nunca en el repositorio.
+- La base se inicializa con `infra/railway/init-db.sh`, que aplica las migraciones y seeds
+  pendientes (tabla `akryonix_applied_sql`) y crea `akryonix_api`. Usa los seeds de desarrollo:
+  **no es producción**.
+- Un token de bot de Telegram solo puede tener un Sandbox encendido a la vez.
+
 ---
 
-## 7. Decisiones pendientes — NO implementar hasta que estén definidas
+## 7. Decisiones del piloto
 
-- [ ] Estructura de `handoff_rules` (propuesta: `{"keywords": [...], "max_bot_turns": 10}`).
-- [ ] Cómo se detecta la intención comercial para crear un lead (IA, palabras clave o ambos).
-- [ ] Condiciones de traspaso a humano además de pedir un asesor.
-- [ ] Un solo número de WhatsApp atendiendo a varios países con horarios distintos.
+### 7.1 Definidas (diciembre 2026) — se pueden implementar
+- **Traspaso a humano** por tres motivos: el cliente pide un asesor, el cliente usa una palabra
+  clave, o el bot lleva demasiados mensajes sin resolver.
+- **`handoff_rules`** por bot: `{"keywords": [...], "max_bot_turns": 10}`. Cada negocio lo
+  configura desde el panel, en la pantalla del bot.
+- En pruebas, al traspasar, el Sandbox **avisa por Telegram** a los ids de
+  `Telegram:AdminUserIds` (aún no hay pantalla de asesores en el panel).
+- **Leads**: los detecta la **IA** por intención de compra (pregunta precios, disponibilidad o
+  cómo pagar). Se guardan nombre, teléfono, producto de interés y cantidad.
+- **Varios países**: un número (canal) y un bot por país (§6.5).
+- **Login del panel**: correo y contraseña, y Google. Lo implementa el panel (Next.js);
+  la Api valida el token y obtiene de él el usuario y el tenant. Solo el `owner` configura su bot.
+- **Pruebas sin clientes reales**: el equipo hace de cliente por Telegram, en Railway (§6.14).
+
+### 7.2 Pendientes — NO implementar hasta que estén definidas
+- [ ] Quién crea la cuenta de Meta Business, con qué número y quién verifica el negocio.
+- [ ] Formato del token del panel y cómo lo valida la Api (acordar con Manuel).
+- [ ] Canal Discord (después de webhooks y worker).
+- [ ] Servidor propio para producción.
 
 Si una tarea requiere alguno de estos puntos, detente y pide la definición.
 
@@ -342,7 +370,7 @@ dotnet test Akryonix.slnx --no-build
 ## 12. Lo que un agente NUNCA debe hacer sin confirmación humana
 
 - Cambiar la arquitectura de capas o agregar dependencias de infraestructura a Core.
-- Implementar decisiones pendientes (sección 7) o funcionalidades fuera de alcance (6.8).
+- Implementar decisiones pendientes (sección 7.2) o funcionalidades fuera de alcance (6.8).
 - Modificar migraciones existentes, `global.json` o la versión de .NET.
 - Borrar archivos o carpetas que no creó en la misma tarea.
 - Agregar paquetes NuGet nuevos.
@@ -404,5 +432,5 @@ Al reportar un hallazgo, cita la sección de este archivo que lo respalda.
   `database/migrations/` es P1; los cambios van en una migración nueva (§10).
 - **P1 — Regla nueva sin pruebas.** Una regla de negocio nueva o modificada en Core sin
   pruebas xUnit que la cubran es P1 (§9).
-- **P1 — Fuera de alcance.** Código que implementa decisiones pendientes (§7) o
+- **P1 — Fuera de alcance.** Código que implementa decisiones pendientes (§7.2) o
   funcionalidades fuera de alcance (§6.8) es P1.
