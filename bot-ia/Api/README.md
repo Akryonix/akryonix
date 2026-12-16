@@ -31,7 +31,11 @@ Inicia la API:
 dotnet run --project bot-ia/Api
 ```
 
-El panel local `http://localhost:3000` está autorizado por CORS.
+El panel local `http://localhost:3000` está autorizado por CORS. Para autorizar otros orígenes
+(por ejemplo, el panel desplegado en Vercel) usa `Cors:AllowedOrigins` o la variable
+`Cors__AllowedOrigins`, con los orígenes separados por coma.
+
+Para desplegar en Railway, ver [`infra/railway/README.md`](../../infra/railway/README.md).
 
 ## Endpoints
 

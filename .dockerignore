@@ -1,0 +1,11 @@
+# Contexto de construcción de las imágenes de Railway (raíz del repositorio).
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/*.user
+.git/
+web/
+**/node_modules/
+*.txt
+*.docx

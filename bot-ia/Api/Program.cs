@@ -16,10 +16,15 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.AddOpenApi();
+// Orígenes del panel autorizados por CORS, separados por coma (Cors:AllowedOrigins o la
+// variable de entorno Cors__AllowedOrigins). Por defecto, solo el panel local de Next.js.
+var allowedOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "http://localhost:3000")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("DevelopmentPanel", policy =>
-        policy.WithOrigins("http://localhost:3000")
+    options.AddPolicy("Panel", policy =>
+        policy.WithOrigins(allowedOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod());
 });
@@ -53,7 +58,7 @@ builder.Services.AddHttpClient<ILlmProvider, GeminiLlmProvider>(client =>
 
 var app = builder.Build();
 
-app.UseCors("DevelopmentPanel");
+app.UseCors("Panel");
 app.UseMiddleware<ApiKeyMiddleware>();
 app.MapOpenApi();
 app.MapBotEndpoints();
