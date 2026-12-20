@@ -1,0 +1,120 @@
+# Registro de Decisiones, Confirmaciones y Pendientes (`DECISIONS.md`)
+
+Fuente única sobre el estado de decisiones de negocio/arquitectura, confirmaciones operativas, discrepancias conocidas y puntos pendientes de definición en **Akryonix**.
+
+> **Regla de gobernanza:** Los agentes no deben promover recomendaciones previas a decisiones aprobadas ni implementar puntos marcados como **Pendiente** sin autorización explícita del dueño del backend (Jesús).
+
+---
+
+## 1. Decisiones aprobadas base del piloto (preservadas de `AGENTS.md`)
+
+| ID / Origen | Tema | Decisión aprobada | Estado técnico |
+| :--- | :--- | :--- | :--- |
+| Base-01 (`AGENTS.md §7.1`) | Traspaso a humano | Tres motivos: pedido de asesor, palabra clave o exceso de turnos sin resolver (`handoff_rules`: `{"keywords": [...], "max_bot_turns": 10}`). En pruebas del Sandbox avisa a `Telegram:AdminUserIds`. | Regla definida; flujo automático y panel pendientes. |
+| Base-02 (`AGENTS.md §7.1`) | Detección de leads | La IA detecta intención de compra (precios, disponibilidad o cómo pagar) y captura nombre, teléfono, producto de interés y cantidad. | Pendiente de implementación y definición de etapas/valores. |
+| Base-03 (`AGENTS.md §7.1`) | Varios países | Un número (canal) y un bot por país (una zona horaria IANA por bot; ver [`BOTIA_BUSINESS_RULES.md`](BOTIA_BUSINESS_RULES.md) §2.5). | Soportado por modelo `bot_configs`. |
+| Base-04 (`AGENTS.md §7.1`) | Login del panel | Requisito aprobado asignado al dueño del frontend (**Manuel**): correo/contraseña y Google en Next.js; la `Api` validará el token y extraerá usuario y tenant. Solo el `owner` configura su bot (complementado por `ACR-DEC-013` para verificación de pagos). | Estado real de implementación en Next.js **no verificado**; esquema base listo; formato de token y validación en la `Api` pendientes. |
+| Base-05 (`AGENTS.md §7.1`) | Pruebas piloto | El equipo prueba como cliente por Telegram en Railway sin clientes reales. | Operativo en entorno de pruebas Railway. |
+
+---
+
+## 2. Nuevas decisiones y confirmaciones operativas (`ACR-DEC-001` a `ACR-DEC-013`)
+
+### `ACR-DEC-001` — Rotación de credenciales *(Confirmación operativa)*
+- **Tipo:** Confirmación operativa reportada por el dueño del backend (no evidencia verificada de forma independiente).
+- **Registro:** El dueño del backend confirma que las credenciales expuestas de PostgreSQL y el token del bot de Telegram fueron rotados.
+- **Restricción:** Nunca incluir valores secretos en este registro ni en el repositorio.
+
+### `ACR-DEC-002` — Evidencia de incidentes *(Pendiente de recolección)*
+- **Tipo:** Registro de investigación pendiente.
+- **Registro:** Los logs y conversaciones de las fallas recientes en Telegram están pendientes de recolección.
+- **Restricción:** No asumir ni dar por establecida la causa raíz de esas fallas hasta contar con la evidencia.
+
+### `ACR-DEC-003` — Resiliencia de IA *(Aprobada en enfoque; diseño técnico pendiente)*
+- **Decisión:** Soportar tanto modelos de IA de respaldo (*fallback*) como respuestas predefinidas cuando falle la generación de IA.
+- **Pendiente de diseño:** Selección de proveedores/modelos, políticas de reintento, valores de timeout, estrategias de enrutamiento e implementación de *circuit-breaker*.
+
+### `ACR-DEC-004` — Alcance ampliado del piloto *(Aprobada)*
+- **Decisión:** El registro de pedidos y la verificación manual de pagos pasan a ser funcionalidades aprobadas para el piloto.
+- **Alcance:** Reemplaza explícitamente la exclusión previa de pedidos y pagos del piloto (`AGENTS.md §6.8`), únicamente dentro del alcance descrito en este registro.
+- **Exclusiones expresas:** No están aprobadas integraciones bancarias automáticas, integraciones con Binance ni verificación automática de pagos.
+
+### `ACR-DEC-005` — Configuración dinámica por negocio *(Aprobada en enfoque; diseño técnico pendiente)*
+- **Decisión:** El equivalente a un `SKILL.md` específico por negocio debe representarse mediante configuración dinámica almacenada en PostgreSQL.
+- **Prohibición:** No crear archivos físicos de skill para negocios individuales.
+- **Pendiente de diseño:** Esquema SQL, formato de configuración e implementación en tiempo de ejecución.
+
+### `ACR-DEC-006` — Participación humana *(Aprobada en enfoque; diseño técnico pendiente)*
+- **Decisión:** Soportar dos modos configurables de participación humana:
+  1. Traspaso tradicional de conversación (`bot` → `human`).
+  2. Validación humana interna sin requerir conversación directa con el cliente.
+- **Pendiente de diseño:** Transiciones detalladas de estado y comportamiento de notificaciones.
+
+### `ACR-DEC-007` — Creación de pedidos *(Aprobada)*
+- **Decisión:** Registrar un pedido cuando el cliente confirme su intención de compra.
+- **Restricción:** La intención de compra **no** debe tratarse como pago verificado.
+
+### `ACR-DEC-008` — Modificaciones de pedidos *(Aprobada parcialmente)*
+- **Decisión:** Los clientes pueden modificar pedidos **antes** de la verificación del pago.
+- **Pendiente:** Reglas detalladas para modificaciones mientras el pago está en revisión.
+
+### `ACR-DEC-009` — Descuentos *(Aprobada)*
+- **Decisión:** El bot solo puede ofrecer descuentos previamente autorizados y configurados por el negocio.
+
+### `ACR-DEC-010` — Disponibilidad de stock *(Aprobada parcialmente)*
+- **Decisión:** Si el stock es insuficiente, informar al cliente y ofrecer alternativas disponibles.
+- **Pendiente:** Estrategias de reserva y deducción de inventario.
+
+### `ACR-DEC-011` — Configuración de pagos *(Aprobada)*
+- **Decisión:** Los negocios deben poder configurar sus métodos e instrucciones de pago desde el panel de administración.
+
+### `ACR-DEC-012` — Evidencia de pago *(Aprobada)*
+- **Decisión:** Solicitar comprobante o referencia de pago cuando el método de pago configurado lo requiera.
+
+### `ACR-DEC-013` — Autorización de pagos *(Aprobada parcialmente)*
+- **Decisión:** Solo el dueño (`owner`) y los empleados con permiso explícito de verificación de pagos pueden verificar pagos.
+- **Pendiente:** Modelo completo de roles y permisos.
+
+---
+
+## 3. Invariantes críticos de negocio
+
+Todo diseño derivado de las decisiones anteriores debe respetar los 7 invariantes documentados en [`BOTIA_BUSINESS_RULES.md` §4](BOTIA_BUSINESS_RULES.md#4-invariantes-críticos-de-negocio) (texto IA ≠ prueba de pago; intención ≠ verificación; precios/descuentos/stock/estado de pago desde backend autoritativo; no confirmar operaciones no completadas; la configuración del negocio no anula seguridad global ni aislamiento multi-tenant).
+
+---
+
+## 4. Discrepancias y limitaciones conocidas reportadas
+
+| ID | Área | Hallazgo / discrepancia reportada | Estado y acción requerida |
+| :--- | :--- | :--- | :--- |
+| `ACR-DISC-001` | Ventana de 24 h en Telegram | La regla aprobada ([`BOTIA_BUSINESS_RULES.md` §2.6 y §2.9](BOTIA_BUSINESS_RULES.md#26-ventana-de-24-horas-de-whatsapp-customerservicewindow)) establece que la ventana de servicio de 24 horas aplica **solo a WhatsApp**. La auditoría `ACR-F0-A1` reportó una diferencia en el comportamiento implementado para Telegram. | Mantener documentada como discrepancia de implementación y corregir en código bajo contrato futuro; **no** convertirla en regla de negocio. |
+| `ACR-DISC-002` | Documentación vs. despliegue en Railway | La auditoría previa reportó diferencias entre la guía (`infra/railway/README.md`, que documenta `pgvector` y otros detalles) y el despliegue observado (incluyendo versión de PostgreSQL y nombres de servicios). | Estado actual en ejecución **no verificado**; no asumir que `pgvector` ni PostgreSQL 18 coinciden con lo desplegado. Verificar y actualizar con dueño (fecha límite de migración de config reportada: **1 de enero de 2027**). |
+| `SEC-01` | Autorización por tenant (`X-Api-Key`) | La clave API global provisional no provee autorización usuario→tenant. **RLS no reemplaza la autorización en la `Api`.** | Limitación conocida previa al auth real (ver §5 ítem 1). No se corrige en esta tarea documental. |
+| `REL-01` | Manejo de fallas en `Sandbox.Telegram` | Reportado en auditoría previa: el manejo de fallas puede avanzar el offset de *long polling* sin entregar respuesta. | Limitación de confiabilidad conocida; pendiente de revisión y corrección futura. |
+| `CFG-01` | Modelo Gemini configurado vs. default BD | Reportado en auditoría previa: el modelo Gemini configurado y el modelo por defecto en base de datos difieren. | Pendiente de verificación; **no** confirma la causa de los incidentes recientes en Telegram (`ACR-DEC-002`). |
+| `OPS-01` | Rotación de credenciales (`ACR-DEC-001`) | Rotación reportada por el dueño del backend, **no verificada de forma independiente**. | Mantener registrada como confirmación reportada hasta contar con verificación si se requiere. |
+
+*(Nota: no se ha confirmado la causa raíz de los incidentes recientes en Telegram — ver `ACR-DEC-002`. Las discrepancias documentales detectadas en `ACR-F0-A1` sobre versión de .NET, canal inicial del piloto y uso de Npgsql frente a EF Core quedaron corregidas en `README.md`, `database/README.md` y `docs/BACKEND_CONTEXT.md`.)*
+
+---
+
+## 5. Decisiones pendientes (NO resolver ni implementar)
+
+Los siguientes puntos requieren definición explícita antes de cualquier diseño SQL o implementación en código:
+
+1. **Autenticación del panel:** formato del token de Next.js y cómo lo valida la `Api` (acordar con Manuel; preservado de `AGENTS.md §7.2`).
+2. **Propiedad multi-negocio:** soporte y reglas de *multi-business ownership*.
+3. **Roles y permisos:** modelo completo de roles y permisos de empleados (incluyendo permisos de verificación de pagos de `ACR-DEC-013`).
+4. **Cuenta de Meta Business:** quién la crea, con qué número y quién verifica el negocio (preservado de `AGENTS.md §7.2`).
+5. **Infraestructura de producción:** definición del servidor propio de producción (DigitalOcean u otro; preservado de `AGENTS.md §7.2`).
+6. **Migración de configuración en Railway:** verificar la fecha límite reportada (**1 de enero de 2027**), el despliegue actual (versión de PostgreSQL y nombres de servicios) y definir la estrategia de migración/acción del dueño.
+7. **Proveedores y modelos de IA de respaldo:** qué proveedores/modelos específicos usar como *fallback* (`ACR-DEC-003`).
+8. **Resiliencia y mensajería:** políticas de reintentos, timeouts, *circuit-breaker* y estrategias de ordenamiento de mensajes.
+9. **Máquinas de estados de pedidos y pagos:** estados, transiciones y eventos (`ACR-DEC-004`, `ACR-DEC-007`).
+10. **Inventario:** estrategias de reserva y deducción de stock (`ACR-DEC-010`).
+11. **Modificaciones en revisión de pago:** cómo manejar cambios al pedido mientras el pago está en revisión (`ACR-DEC-008`).
+12. **Cancelación de pedidos:** reglas, plazos y efectos de cancelación.
+13. **Leads:** etapas (`leads.stage`) y cálculo/registro de valores estimados.
+14. **Pagos automáticos:** integraciones bancarias automáticas, Binance u otras pasarelas (excluidas del piloto por `ACR-DEC-004`).
+15. **Planes comerciales:** precios comerciales y planes de suscripción SaaS.
+16. **Canal Discord:** integración pendiente después de webhooks y worker (preservado de `AGENTS.md §7.2`).
