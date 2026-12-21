@@ -7,8 +7,15 @@ public sealed class FakeMessageSender : IMessageSender
 {
     public List<OutboundTextMessage> Sent { get; } = [];
 
+    public Exception? ExceptionToThrow { get; set; }
+
     public Task SendTextAsync(OutboundTextMessage message, CancellationToken cancellationToken)
     {
+        if (ExceptionToThrow is not null)
+        {
+            throw ExceptionToThrow;
+        }
+
         Sent.Add(message);
         return Task.CompletedTask;
     }

@@ -9,9 +9,17 @@ public sealed class FakeLlmProvider : ILlmProvider
 
     public List<LlmRequest> Requests { get; } = [];
 
+    public Exception? ExceptionToThrow { get; set; }
+
     public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
+
+        if (ExceptionToThrow is not null)
+        {
+            throw ExceptionToThrow;
+        }
+
         return Task.FromResult(new LlmResponse(ReplyText, InputTokens: 120, OutputTokens: 30));
     }
 }

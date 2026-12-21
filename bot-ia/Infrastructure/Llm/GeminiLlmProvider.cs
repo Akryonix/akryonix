@@ -48,7 +48,7 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
         };
         httpRequest.Headers.Add("x-goog-api-key", options.ApiKey);
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
+        using var response = await SendAsync(httpRequest, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new LlmProviderException(
@@ -68,6 +68,24 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await httpClient.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new LlmProviderException("No fue posible comunicarse con Gemini.", exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new LlmProviderException("Gemini agotó el tiempo disponible para responder.", exception);
+        }
+    }
 
     private static LlmResponse ParseResponse(JsonElement root)
     {

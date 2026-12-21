@@ -125,6 +125,62 @@ public class InboundMessageProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_LlmProviderFails_SendsAndStoresExactlyOneFallbackWithoutTokens()
+    {
+        const string fallback =
+            "Lo sentimos, en este momento tenemos una dificultad técnica. Por favor, inténtalo nuevamente en unos minutos.";
+        AddChannelBot();
+        _llm.ExceptionToThrow = new LlmProviderException("Gemini no está disponible.");
+        _clock.Now = MondayInHours.AddSeconds(2);
+
+        var result = await CreateProcessor().ProcessAsync(Message(MondayInHours));
+
+        Assert.Equal(InboundProcessingOutcome.Replied, result.Outcome);
+        Assert.Equal(fallback, result.ReplyText);
+        Assert.Null(result.LlmResponse);
+        Assert.Single(_llm.Requests);
+        Assert.Equal(fallback, Assert.Single(_sender.Sent).Text);
+
+        var reply = Assert.Single(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+        Assert.Equal(MessageSenderType.System, reply.SenderType);
+        Assert.Equal(fallback, reply.Content);
+        Assert.Equal(0, reply.InputTokens);
+        Assert.Equal(0, reply.OutputTokens);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CallerCancelsDuringLlmGeneration_PropagatesCancellationWithoutFallback()
+    {
+        AddChannelBot();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        _llm.ExceptionToThrow = new OperationCanceledException(cancellation.Token);
+
+        var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateProcessor().ProcessAsync(Message(MondayInHours), cancellation.Token));
+
+        Assert.Equal(cancellation.Token, exception.CancellationToken);
+        Assert.Single(_llm.Requests);
+        Assert.Empty(_sender.Sent);
+        Assert.DoesNotContain(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_TelegramDeliveryFails_PropagatesFailureWithoutPersistingSuccessfulDelivery()
+    {
+        AddChannelBot();
+        _sender.ExceptionToThrow = new InvalidOperationException("Telegram no pudo entregar el mensaje.");
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateProcessor().ProcessAsync(Message(MondayInHours)));
+
+        Assert.Contains("Telegram", exception.Message);
+        Assert.Single(_llm.Requests);
+        Assert.Empty(_sender.Sent);
+        Assert.DoesNotContain(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+    }
+
+    [Fact]
     public async Task ProcessAsync_ExistingOpenConversation_ReusesIt()
     {
         AddChannelBot();

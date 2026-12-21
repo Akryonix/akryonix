@@ -124,6 +124,45 @@ public class GeminiLlmProviderTests
     }
 
     [Fact]
+    public async Task GenerateAsync_TransportFails_ThrowsProviderException()
+    {
+        var provider = CreateProvider(new ThrowingHttpMessageHandler(
+            new HttpRequestException("No se pudo establecer la conexión.")));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Contains("comunicarse con Gemini", exception.Message);
+        Assert.IsType<HttpRequestException>(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CallerCancels_PropagatesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var provider = CreateProvider(new ThrowingHttpMessageHandler(
+            new OperationCanceledException(cancellation.Token)));
+
+        var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            provider.GenerateAsync(Request(), cancellation.Token));
+
+        Assert.Equal(cancellation.Token, exception.CancellationToken);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_HttpTimesOut_ThrowsProviderException()
+    {
+        var provider = CreateProvider(new ThrowingHttpMessageHandler(new TaskCanceledException()));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Contains("tiempo", exception.Message);
+        Assert.IsType<TaskCanceledException>(exception.InnerException);
+    }
+
+    [Fact]
     public async Task GenerateAsync_WithHistory_SendsTurnsInOrderWithModelRoleAndCurrentMessageLast()
     {
         var handler = new RecordingHttpMessageHandler(ResponseJson);
@@ -233,4 +272,12 @@ public class GeminiLlmProviderTests
 
     private static LlmRequest Request() =>
         new("gemini", "gemini-2.5-flash", "Prompt", "friendly", "Hola");
+
+    private sealed class ThrowingHttpMessageHandler(Exception exception) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(exception);
+    }
 }

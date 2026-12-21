@@ -31,6 +31,9 @@ public sealed class InboundMessageProcessor(
     BotReplyGenerator replyGenerator,
     TimeProvider timeProvider)
 {
+    private const string LlmFailureFallbackMessage =
+        "Lo sentimos, en este momento tenemos una dificultad técnica. Por favor, inténtalo nuevamente en unos minutos.";
+
     public async Task<InboundProcessingResult> ProcessAsync(
         IncomingTextMessage message,
         CancellationToken cancellationToken = default)
@@ -101,15 +104,30 @@ public sealed class InboundMessageProcessor(
 
         // 6. Responder con IA, con los mensajes anteriores de la conversación como historial.
         var history = await LoadHistoryAsync(conversation, inbound.Id, cancellationToken);
-        var llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, history, cancellationToken);
+        LlmResponse? llmResponse;
+        string replyText;
+        MessageSenderType senderType;
+
+        try
+        {
+            llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, history, cancellationToken);
+            replyText = llmResponse.Text;
+            senderType = MessageSenderType.Bot;
+        }
+        catch (LlmProviderException)
+        {
+            llmResponse = null;
+            replyText = LlmFailureFallbackMessage;
+            senderType = MessageSenderType.System;
+        }
 
         conversation = await SendAndStoreAsync(
-            conversation, llmResponse.Text, MessageSenderType.Bot, llmResponse, cancellationToken);
+            conversation, replyText, senderType, llmResponse, cancellationToken);
 
         return new InboundProcessingResult(
             InboundProcessingOutcome.Replied,
             conversation,
-            ReplyText: llmResponse.Text,
+            ReplyText: replyText,
             HandoffAllowed: action == AvailabilityAction.RespondNormally,
             LlmResponse: llmResponse);
     }
