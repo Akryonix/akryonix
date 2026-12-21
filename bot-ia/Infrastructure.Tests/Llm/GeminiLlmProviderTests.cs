@@ -77,6 +77,7 @@ public class GeminiLlmProviderTests
             CancellationToken.None));
 
         Assert.Contains("Gemini:ApiKey", exception.Message);
+        Assert.False(exception.IsTransient);
     }
 
     [Fact]
@@ -93,6 +94,7 @@ public class GeminiLlmProviderTests
         Assert.Contains("content.parts", exception.Message);
         Assert.Contains("bloqueada", exception.Message);
         Assert.Contains("SAFETY", exception.Message);
+        Assert.False(exception.IsTransient);
     }
 
     [Fact]
@@ -123,6 +125,27 @@ public class GeminiLlmProviderTests
         Assert.Contains("HTTP 400", exception.Message);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.BadGateway, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.GatewayTimeout, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task GenerateAsync_HttpError_ClassifiesTransience(HttpStatusCode status, bool isTransient)
+    {
+        var provider = CreateProvider(new RecordingHttpMessageHandler("{}", status));
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            provider.GenerateAsync(Request(), CancellationToken.None));
+
+        Assert.Equal(isTransient, exception.IsTransient);
+    }
+
     [Fact]
     public async Task GenerateAsync_TransportFails_ThrowsProviderException()
     {
@@ -134,6 +157,7 @@ public class GeminiLlmProviderTests
 
         Assert.Contains("comunicarse con Gemini", exception.Message);
         Assert.IsType<HttpRequestException>(exception.InnerException);
+        Assert.True(exception.IsTransient);
     }
 
     [Fact]
@@ -160,6 +184,7 @@ public class GeminiLlmProviderTests
 
         Assert.Contains("tiempo", exception.Message);
         Assert.IsType<TaskCanceledException>(exception.InnerException);
+        Assert.True(exception.IsTransient);
     }
 
     [Fact]

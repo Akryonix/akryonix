@@ -27,13 +27,17 @@ public class InboundMessageProcessorTests
     private readonly FakeProductCatalogReader _products = new();
     private readonly FixedTimeProvider _clock = new(MondayInHours);
 
-    private InboundMessageProcessor CreateProcessor() =>
+    private const string FallbackModel = "modelo-alternativo";
+
+    private static LlmProviderException TransientFailure() => new("No disponible.") { IsTransient = true };
+
+    private InboundMessageProcessor CreateProcessor(string? fallbackModel = null) =>
         new(
             _bots,
             _conversations,
             _messages,
             _sender,
-            new BotReplyGenerator(_products, _llm),
+            new BotReplyGenerator(_products, _llm, fallbackModel),
             _clock);
 
     private static IncomingTextMessage Message(DateTimeOffset receivedAt, string text = "Hola") =>
@@ -178,6 +182,95 @@ public class InboundMessageProcessorTests
         Assert.Single(_llm.Requests);
         Assert.Empty(_sender.Sent);
         Assert.DoesNotContain(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_FallbackModelSucceeds_SendsAndStoresOneBotReplyWithItsTokens()
+    {
+        AddChannelBot();
+        _llm.FailuresInOrder.Enqueue(TransientFailure());
+
+        var result = await CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours));
+
+        Assert.Equal(2, _llm.Requests.Count);
+        Assert.Equal(FakeLlmProvider.ReplyText, Assert.Single(_sender.Sent).Text);
+        Assert.NotNull(result.LlmResponse);
+
+        var reply = Assert.Single(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+        Assert.Equal(MessageSenderType.Bot, reply.SenderType);
+        Assert.Equal(120, reply.InputTokens);
+        Assert.Equal(30, reply.OutputTokens);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ProcessAsync_BothModelsFail_SendsPredefinedResponseOnce(
+        bool primaryIsTransient, bool fallbackIsTransient)
+    {
+        AddChannelBot();
+        _llm.FailuresInOrder.Enqueue(new LlmProviderException("Primero") { IsTransient = primaryIsTransient });
+        _llm.FailuresInOrder.Enqueue(new LlmProviderException("Segundo") { IsTransient = fallbackIsTransient });
+
+        var result = await CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours));
+
+        Assert.Equal(2, _llm.Requests.Count);
+        Assert.Null(result.LlmResponse);
+        Assert.Equal(result.ReplyText, Assert.Single(_sender.Sent).Text);
+        Assert.StartsWith("Lo sentimos", result.ReplyText);
+
+        var reply = Assert.Single(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+        Assert.Equal(MessageSenderType.System, reply.SenderType);
+        Assert.Equal(0, reply.InputTokens);
+        Assert.Equal(0, reply.OutputTokens);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_NonTransientFailure_SendsPredefinedResponseWithoutCallingFallback()
+    {
+        AddChannelBot();
+        _llm.ExceptionToThrow = new LlmProviderException("Solicitud inválida.");
+
+        var result = await CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours));
+
+        Assert.Single(_llm.Requests);
+        Assert.StartsWith("Lo sentimos", result.ReplyText);
+        Assert.Single(_sender.Sent);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CallerCancelsDuringFallbackAttempt_PropagatesCancellationWithoutReply()
+    {
+        AddChannelBot();
+        using var cancellation = new CancellationTokenSource();
+        _llm.FailuresInOrder.Enqueue(TransientFailure());
+        _llm.FailuresInOrder.Enqueue(new OperationCanceledException(cancellation.Token));
+        _llm.OnRequest = request =>
+        {
+            if (request.Model == FallbackModel)
+            {
+                cancellation.Cancel();
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours), cancellation.Token));
+
+        Assert.Equal(2, _llm.Requests.Count);
+        Assert.Empty(_sender.Sent);
+        Assert.DoesNotContain(_messages.Messages, stored => stored.Direction == MessageDirection.Outbound);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_DeliveryFailsWithFallbackConfigured_DoesNotCallLlmAgain()
+    {
+        AddChannelBot();
+        _sender.ExceptionToThrow = new InvalidOperationException("Telegram no pudo entregar el mensaje.");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours)));
+
+        Assert.Single(_llm.Requests);
     }
 
     [Fact]

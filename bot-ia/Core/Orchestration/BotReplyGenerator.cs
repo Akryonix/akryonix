@@ -8,10 +8,19 @@ namespace Akryonix.BotIa.Core.Orchestration;
 /// <summary>
 /// Prepara el contexto habilitado para el bot y solicita una respuesta al proveedor LLM.
 /// </summary>
+/// <param name="productCatalog">Catálogo activo del negocio.</param>
+/// <param name="llmProvider">Proveedor de IA.</param>
+/// <param name="fallbackModel">
+/// Modelo alternativo del mismo proveedor, o vacío para no usar ninguno. No se guarda en el bot.
+/// </param>
 public sealed class BotReplyGenerator(
     IProductCatalogReader productCatalog,
-    ILlmProvider llmProvider)
+    ILlmProvider llmProvider,
+    string? fallbackModel = null)
 {
+    private readonly string? _fallbackModel =
+        string.IsNullOrWhiteSpace(fallbackModel) ? null : fallbackModel.Trim();
+
     /// <summary>Genera una respuesta sin historial y sin persistir mensajes ni conversaciones.</summary>
     public Task<LlmResponse> GenerateAsync(
         BotConfig bot,
@@ -22,6 +31,8 @@ public sealed class BotReplyGenerator(
     /// <summary>
     /// Genera una respuesta teniendo en cuenta los mensajes anteriores de la conversación.
     /// No persiste mensajes ni conversaciones.
+    /// Ante un fallo temporal del modelo principal intenta una sola vez con el modelo alternativo,
+    /// si hay uno configurado y es distinto.
     /// </summary>
     /// <param name="bot">Bot que responde.</param>
     /// <param name="userMessage">Mensaje actual del cliente.</param>
@@ -43,10 +54,25 @@ public sealed class BotReplyGenerator(
             systemPrompt = AppendCatalog(systemPrompt, products);
         }
 
-        return await llmProvider.GenerateAsync(
-            new LlmRequest(bot.LlmProvider, bot.LlmModel, systemPrompt, bot.Tone, userMessage) { History = history },
-            cancellationToken);
+        var request = new LlmRequest(bot.LlmProvider, bot.LlmModel, systemPrompt, bot.Tone, userMessage)
+        {
+            History = history,
+        };
+
+        try
+        {
+            return await llmProvider.GenerateAsync(request, cancellationToken);
+        }
+        catch (LlmProviderException exception) when (exception.IsTransient && CanFallBackFrom(request.Model))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await llmProvider.GenerateAsync(request with { Model = _fallbackModel! }, cancellationToken);
+        }
     }
+
+    private bool CanFallBackFrom(string primaryModel) =>
+        _fallbackModel is not null &&
+        !string.Equals(_fallbackModel, primaryModel.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static string AppendCatalog(string systemPrompt, IReadOnlyList<Product> products)
     {

@@ -56,7 +56,7 @@ var receiver = new ChannelMessageReceiver(
         new PostgresConversationRepository(dataSource),
         new PostgresMessageRepository(dataSource),
         messageSender,
-        new BotReplyGenerator(products, gemini),
+        new BotReplyGenerator(products, gemini, configuration["Gemini:FallbackModel"]),
         TimeProvider.System));
 var apiClient = new ConfigurationApiClient(apiHttp, apiOptions);
 var configurator = new AdminConfigurator(apiClient, gemini);
