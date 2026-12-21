@@ -72,6 +72,90 @@ public class BotReplyGeneratorTests
         Assert.Empty(Assert.Single(llm.Requests).History);
     }
 
+    // ---------- Modelo alternativo ----------
+
+    private const string FallbackModel = "modelo-alternativo";
+
+    private static LlmProviderException TransientFailure() => new("No disponible.") { IsTransient = true };
+
+    [Fact]
+    public async Task GenerateAsync_PrimarySucceeds_DoesNotCallFallbackModel()
+    {
+        var llm = new FakeLlmProvider();
+        var generator = new BotReplyGenerator(new FakeProductCatalogReader(), llm, FallbackModel);
+        var bot = Bot(catalogEnabled: false);
+
+        var response = await generator.GenerateAsync(bot, "Hola", CancellationToken.None);
+
+        Assert.Equal(FakeLlmProvider.ReplyText, response.Text);
+        Assert.Equal(bot.LlmModel, Assert.Single(llm.Requests).Model);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_TransientFailure_CallsFallbackOnceWithSameContext()
+    {
+        var catalog = new FakeProductCatalogReader();
+        var llm = new FakeLlmProvider();
+        llm.FailuresInOrder.Enqueue(TransientFailure());
+        var generator = new BotReplyGenerator(catalog, llm, FallbackModel);
+        var bot = Bot(catalogEnabled: true);
+        IReadOnlyList<LlmChatTurn> history = [new(LlmChatRole.User, "¿Tienen pan?")];
+
+        var response = await generator.GenerateAsync(bot, "¿Y leche?", history, CancellationToken.None);
+
+        Assert.Equal(FakeLlmProvider.ReplyText, response.Text);
+        Assert.Equal(2, llm.Requests.Count);
+        Assert.Equal(bot.LlmModel, llm.Requests[0].Model);
+        Assert.Equal(llm.Requests[0] with { Model = FallbackModel }, llm.Requests[1]);
+        Assert.Equal(1, catalog.CallCount);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GenerateAsync_WithoutFallbackModel_PropagatesFailureAfterOneCall(string? fallbackModel)
+    {
+        var llm = new FakeLlmProvider { ExceptionToThrow = TransientFailure() };
+        var generator = new BotReplyGenerator(new FakeProductCatalogReader(), llm, fallbackModel);
+
+        await Assert.ThrowsAsync<LlmProviderException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None));
+
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_FallbackEqualsPrimaryModel_DoesNotCallTwice()
+    {
+        var bot = Bot(catalogEnabled: false);
+        var llm = new FakeLlmProvider { ExceptionToThrow = TransientFailure() };
+        var generator = new BotReplyGenerator(
+            new FakeProductCatalogReader(), llm, $" {bot.LlmModel.ToUpperInvariant()} ");
+
+        await Assert.ThrowsAsync<LlmProviderException>(() =>
+            generator.GenerateAsync(bot, "Hola", CancellationToken.None));
+
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CallerCancelsBeforeFallback_PropagatesCancellationWithoutSecondCall()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var llm = new FakeLlmProvider
+        {
+            ExceptionToThrow = TransientFailure(),
+            OnRequest = _ => cancellation.Cancel(),
+        };
+        var generator = new BotReplyGenerator(new FakeProductCatalogReader(), llm, FallbackModel);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", cancellation.Token));
+
+        Assert.Single(llm.Requests);
+    }
+
     private static BotConfig Bot(bool catalogEnabled) => new()
     {
         Id = Guid.NewGuid(),

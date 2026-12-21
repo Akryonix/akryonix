@@ -9,9 +9,28 @@ public sealed class FakeLlmProvider : ILlmProvider
 
     public List<LlmRequest> Requests { get; } = [];
 
+    public Exception? ExceptionToThrow { get; set; }
+
+    /// <summary>Fallos de las primeras llamadas, en orden; se consumen antes de responder.</summary>
+    public Queue<Exception> FailuresInOrder { get; } = new();
+
+    public Action<LlmRequest>? OnRequest { get; set; }
+
     public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
+        OnRequest?.Invoke(request);
+
+        if (FailuresInOrder.TryDequeue(out var failure))
+        {
+            throw failure;
+        }
+
+        if (ExceptionToThrow is not null)
+        {
+            throw ExceptionToThrow;
+        }
+
         return Task.FromResult(new LlmResponse(ReplyText, InputTokens: 120, OutputTokens: 30));
     }
 }

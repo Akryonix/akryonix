@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Akryonix.BotIa.Core.Abstractions;
@@ -48,11 +49,14 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
         };
         httpRequest.Headers.Add("x-goog-api-key", options.ApiKey);
 
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken);
+        using var response = await SendAsync(httpRequest, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new LlmProviderException(
-                $"Gemini devolvió HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                $"Gemini devolvió HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).")
+            {
+                IsTransient = IsTransientStatus(response.StatusCode),
+            };
         }
 
         try
@@ -68,6 +72,38 @@ public sealed class GeminiLlmProvider(HttpClient httpClient, GeminiOptions optio
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static bool IsTransientStatus(HttpStatusCode status) => status is
+        HttpStatusCode.RequestTimeout or
+        HttpStatusCode.TooManyRequests or
+        HttpStatusCode.InternalServerError or
+        HttpStatusCode.BadGateway or
+        HttpStatusCode.ServiceUnavailable or
+        HttpStatusCode.GatewayTimeout;
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await httpClient.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new LlmProviderException("No fue posible comunicarse con Gemini.", exception)
+            {
+                IsTransient = true,
+            };
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new LlmProviderException("Gemini agotó el tiempo disponible para responder.", exception)
+            {
+                IsTransient = true,
+            };
+        }
+    }
 
     private static LlmResponse ParseResponse(JsonElement root)
     {
