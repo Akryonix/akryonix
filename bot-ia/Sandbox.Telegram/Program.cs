@@ -1,3 +1,4 @@
+using System.Globalization;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
 using Akryonix.BotIa.Infrastructure.Catalog;
@@ -27,6 +28,15 @@ var configuration = builder.Configuration;
 var connectionString = Required(configuration.GetConnectionString("Akryonix"), "ConnectionStrings:Akryonix");
 var telegramToken = Required(configuration["Telegram:BotToken"], "Telegram:BotToken");
 var geminiApiKey = Required(configuration["Gemini:ApiKey"], "Gemini:ApiKey");
+var generationOptions = LlmGenerationOptions.Create(
+    OptionalInt(
+        configuration,
+        "Gemini:AttemptTimeoutSeconds",
+        LlmGenerationOptions.DefaultAttemptTimeoutSeconds),
+    OptionalInt(
+        configuration,
+        "Gemini:GenerationBudgetSeconds",
+        LlmGenerationOptions.DefaultGenerationBudgetSeconds));
 var apiOptions = new SandboxApiOptions
 {
     BaseUrl = new Uri(Required(configuration["Api:BaseUrl"], "Api:BaseUrl")),
@@ -49,6 +59,7 @@ var messageSender = new TelegramMessageSender(
     dataSource,
     telegramHttp,
     new TelegramOptions { BotToken = telegramToken });
+var generationObserver = new LlmGenerationConsoleObserver();
 var receiver = new ChannelMessageReceiver(
     new PostgresContactRepository(dataSource),
     new InboundMessageProcessor(
@@ -56,8 +67,15 @@ var receiver = new ChannelMessageReceiver(
         new PostgresConversationRepository(dataSource),
         new PostgresMessageRepository(dataSource),
         messageSender,
-        new BotReplyGenerator(products, gemini, configuration["Gemini:FallbackModel"]),
-        TimeProvider.System));
+        new BotReplyGenerator(
+            products,
+            gemini,
+            configuration["Gemini:FallbackModel"],
+            generationOptions,
+            generationObserver,
+            TimeProvider.System),
+        TimeProvider.System,
+        generationObserver));
 var apiClient = new ConfigurationApiClient(apiHttp, apiOptions);
 var configurator = new AdminConfigurator(apiClient, gemini);
 var runner = new SandboxRunner(telegramBot, receiver, configurator, apiOptions, adminUserIds);
@@ -80,6 +98,19 @@ static Guid RequiredGuid(string? value, string key) =>
     Guid.TryParse(value, out var result)
         ? result
         : throw new InvalidOperationException($"'{key}' debe ser un UUID válido.");
+
+static int OptionalInt(IConfiguration configuration, string key, int defaultValue)
+{
+    var value = configuration[key];
+    if (string.IsNullOrWhiteSpace(value))
+    {
+        return defaultValue;
+    }
+
+    return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result)
+        ? result
+        : throw new InvalidOperationException($"'{key}' debe ser un número entero válido.");
+}
 
 static IReadOnlySet<long> ParseAdminUserIds(IConfiguration configuration)
 {

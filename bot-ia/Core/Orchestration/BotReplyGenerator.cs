@@ -13,13 +13,20 @@ namespace Akryonix.BotIa.Core.Orchestration;
 /// <param name="fallbackModel">
 /// Modelo alternativo del mismo proveedor, o vacío para no usar ninguno. No se guarda en el bot.
 /// </param>
+/// <param name="generationOptions">Límites temporales opcionales; nulo conserva el flujo sin presupuesto.</param>
+/// <param name="generationObserver">Observador diagnóstico opcional.</param>
+/// <param name="timeProvider">Fuente de tiempo monotónico.</param>
 public sealed class BotReplyGenerator(
     IProductCatalogReader productCatalog,
     ILlmProvider llmProvider,
-    string? fallbackModel = null)
+    string? fallbackModel = null,
+    LlmGenerationOptions? generationOptions = null,
+    ILlmGenerationObserver? generationObserver = null,
+    TimeProvider? timeProvider = null)
 {
     private readonly string? _fallbackModel =
         string.IsNullOrWhiteSpace(fallbackModel) ? null : fallbackModel.Trim();
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     /// <summary>Genera una respuesta sin historial y sin persistir mensajes ni conversaciones.</summary>
     public Task<LlmResponse> GenerateAsync(
@@ -59,6 +66,18 @@ public sealed class BotReplyGenerator(
             History = history,
         };
 
+        if (generationOptions is null)
+        {
+            return await GenerateWithoutBudgetAsync(request, cancellationToken);
+        }
+
+        return await GenerateWithinBudgetAsync(request, cancellationToken);
+    }
+
+    private async Task<LlmResponse> GenerateWithoutBudgetAsync(
+        LlmRequest request,
+        CancellationToken cancellationToken)
+    {
         try
         {
             return await llmProvider.GenerateAsync(request, cancellationToken);
@@ -67,6 +86,144 @@ public sealed class BotReplyGenerator(
         {
             cancellationToken.ThrowIfCancellationRequested();
             return await llmProvider.GenerateAsync(request with { Model = _fallbackModel! }, cancellationToken);
+        }
+    }
+
+    private async Task<LlmResponse> GenerateWithinBudgetAsync(
+        LlmRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var correlationId = Guid.NewGuid().ToString("N");
+        var generationStartedAt = _timeProvider.GetTimestamp();
+
+        try
+        {
+            return await InvokeAttemptAsync(
+                request, "primary", correlationId, generationStartedAt, cancellationToken);
+        }
+        catch (LlmProviderException exception) when (exception.IsTransient && CanFallBackFrom(request.Model))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (RemainingBudget(generationStartedAt) <= TimeSpan.Zero)
+            {
+                Observe(new LlmGenerationEvent(
+                    correlationId, "generation_budget_exhausted", null, null,
+                    "budget_exhausted", ElapsedMilliseconds(generationStartedAt)));
+                throw BudgetExhausted(correlationId, exception);
+            }
+
+            return await InvokeAttemptAsync(
+                request with { Model = _fallbackModel! },
+                "alternative",
+                correlationId,
+                generationStartedAt,
+                cancellationToken);
+        }
+    }
+
+    private async Task<LlmResponse> InvokeAttemptAsync(
+        LlmRequest request,
+        string attempt,
+        string correlationId,
+        long generationStartedAt,
+        CancellationToken callerCancellationToken)
+    {
+        var remainingBudget = RemainingBudget(generationStartedAt);
+        if (remainingBudget <= TimeSpan.Zero)
+        {
+            Observe(new LlmGenerationEvent(
+                correlationId, "generation_budget_exhausted", attempt, request.Model,
+                "budget_exhausted", ElapsedMilliseconds(generationStartedAt)));
+            throw BudgetExhausted(correlationId);
+        }
+
+        var timeout = generationOptions!.AttemptTimeout <= remainingBudget
+            ? generationOptions.AttemptTimeout
+            : remainingBudget;
+        var limitedByBudget = timeout == remainingBudget;
+        var attemptStartedAt = _timeProvider.GetTimestamp();
+
+        Observe(new LlmGenerationEvent(
+            correlationId, "attempt_started", attempt, request.Model, null, 0));
+
+        using var timeoutCancellation = new CancellationTokenSource(timeout, _timeProvider);
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            callerCancellationToken, timeoutCancellation.Token);
+
+        try
+        {
+            var response = await llmProvider.GenerateAsync(request, linkedCancellation.Token);
+            Observe(new LlmGenerationEvent(
+                correlationId, "attempt_succeeded", attempt, request.Model, null,
+                ElapsedMilliseconds(attemptStartedAt)));
+            return response;
+        }
+        catch (OperationCanceledException) when (callerCancellationToken.IsCancellationRequested)
+        {
+            Observe(new LlmGenerationEvent(
+                correlationId, "attempt_failed", attempt, request.Model,
+                "caller_cancellation", ElapsedMilliseconds(attemptStartedAt)));
+            throw;
+        }
+        catch (OperationCanceledException exception)
+        {
+            var budgetExhausted = limitedByBudget || RemainingBudget(generationStartedAt) <= TimeSpan.Zero;
+            Observe(new LlmGenerationEvent(
+                correlationId, "attempt_failed", attempt, request.Model,
+                "timeout", ElapsedMilliseconds(attemptStartedAt)));
+
+            if (budgetExhausted)
+            {
+                Observe(new LlmGenerationEvent(
+                    correlationId, "generation_budget_exhausted", attempt, request.Model,
+                    "budget_exhausted", ElapsedMilliseconds(generationStartedAt)));
+            }
+
+            throw new LlmProviderException("El intento de generación agotó el tiempo disponible.", exception)
+            {
+                IsTransient = true,
+                CorrelationId = correlationId,
+                FailureCategory = budgetExhausted ? "budget_exhausted" : "timeout",
+            };
+        }
+        catch (LlmProviderException exception)
+        {
+            var category = exception.IsTransient ? "transient_provider_failure" : "non_transient_provider_failure";
+            exception.CorrelationId = correlationId;
+            exception.FailureCategory = category;
+            Observe(new LlmGenerationEvent(
+                correlationId, "attempt_failed", attempt, request.Model,
+                category, ElapsedMilliseconds(attemptStartedAt)));
+            throw;
+        }
+    }
+
+    private TimeSpan RemainingBudget(long generationStartedAt) =>
+        generationOptions!.GenerationBudget - _timeProvider.GetElapsedTime(generationStartedAt);
+
+    private long ElapsedMilliseconds(long startedAt) =>
+        Math.Max(0, (long)_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
+
+    private static LlmProviderException BudgetExhausted(
+        string correlationId,
+        Exception? innerException = null) =>
+        new("Se agotó el presupuesto total de generación.", innerException)
+        {
+            IsTransient = true,
+            CorrelationId = correlationId,
+            FailureCategory = "budget_exhausted",
+        };
+
+    private void Observe(LlmGenerationEvent generationEvent)
+    {
+        try
+        {
+            generationObserver?.Observe(generationEvent);
+        }
+        catch (Exception)
+        {
+            // La observabilidad nunca altera el resultado para el cliente.
         }
     }
 
