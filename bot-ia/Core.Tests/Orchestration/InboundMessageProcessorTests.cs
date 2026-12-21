@@ -31,14 +31,24 @@ public class InboundMessageProcessorTests
 
     private static LlmProviderException TransientFailure() => new("No disponible.") { IsTransient = true };
 
-    private InboundMessageProcessor CreateProcessor(string? fallbackModel = null) =>
+    private InboundMessageProcessor CreateProcessor(
+        string? fallbackModel = null,
+        LlmGenerationOptions? generationOptions = null,
+        ILlmGenerationObserver? generationObserver = null) =>
         new(
             _bots,
             _conversations,
             _messages,
             _sender,
-            new BotReplyGenerator(_products, _llm, fallbackModel),
-            _clock);
+            new BotReplyGenerator(
+                _products,
+                _llm,
+                fallbackModel,
+                generationOptions,
+                generationObserver,
+                TimeProvider.System),
+            _clock,
+            generationObserver);
 
     private static IncomingTextMessage Message(DateTimeOffset receivedAt, string text = "Hola") =>
         new(TenantId, ChannelId, ContactId, text, receivedAt);
@@ -271,6 +281,33 @@ public class InboundMessageProcessorTests
             CreateProcessor(FallbackModel).ProcessAsync(Message(MondayInHours)));
 
         Assert.Single(_llm.Requests);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_GenerationBudgetExhausted_SendsFallbackAndRecordsActivationOnce()
+    {
+        AddChannelBot();
+        _llm.GenerateAsyncHandler = async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new LlmResponse("No se alcanza", 0, 0);
+        };
+        var observer = new FakeLlmGenerationObserver();
+        var options = LlmGenerationOptions.Create(
+            TimeSpan.FromMilliseconds(35),
+            TimeSpan.FromMilliseconds(55));
+
+        var result = await CreateProcessor(FallbackModel, options, observer)
+            .ProcessAsync(Message(MondayInHours));
+
+        Assert.Equal(2, _llm.Requests.Count);
+        Assert.StartsWith("Lo sentimos", result.ReplyText);
+        Assert.Single(_sender.Sent);
+        Assert.Single(observer.Events, item => item.EventType == "generation_budget_exhausted");
+        Assert.Single(observer.Events, item => item.EventType == "predefined_response_activated");
+        Assert.Equal(
+            observer.Events[0].CorrelationId,
+            observer.Events.Single(item => item.EventType == "predefined_response_activated").CorrelationId);
     }
 
     [Fact]

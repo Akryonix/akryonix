@@ -156,6 +156,226 @@ public class BotReplyGeneratorTests
         Assert.Single(llm.Requests);
     }
 
+    // ---------- Control de latencia y observabilidad ----------
+
+    [Fact]
+    public async Task GenerateAsync_PrimarySucceedsWithinTimeout_RecordsSanitizedSuccess()
+    {
+        const string sensitiveMessage = "MENSAJE-SECRETO-DEL-CLIENTE";
+        var llm = new FakeLlmProvider();
+        var observer = new FakeLlmGenerationObserver();
+        var generator = Generator(
+            llm,
+            fallbackModel: FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(200)),
+            observer);
+
+        var response = await generator.GenerateAsync(
+            Bot(catalogEnabled: false), sensitiveMessage, CancellationToken.None);
+
+        Assert.Equal(FakeLlmProvider.ReplyText, response.Text);
+        Assert.Collection(
+            observer.Events,
+            started =>
+            {
+                Assert.Equal("attempt_started", started.EventType);
+                Assert.Equal("primary", started.Attempt);
+            },
+            succeeded =>
+            {
+                Assert.Equal("attempt_succeeded", succeeded.EventType);
+                Assert.Equal("primary", succeeded.Attempt);
+                Assert.NotNull(succeeded.Model);
+            });
+        Assert.Single(observer.Events.Select(item => item.CorrelationId).Distinct());
+        Assert.DoesNotContain(
+            sensitiveMessage,
+            string.Join('|', observer.Events.Select(item => item.ToString())),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PrimaryTimesOut_AttemptsAlternativeOnce()
+    {
+        var llm = new FakeLlmProvider
+        {
+            GenerateAsyncHandler = async (request, cancellationToken) =>
+            {
+                if (request.Model != FallbackModel)
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+
+                return new LlmResponse(FakeLlmProvider.ReplyText, 10, 5);
+            },
+        };
+        var observer = new FakeLlmGenerationObserver();
+        var generator = Generator(
+            llm,
+            FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(30), TimeSpan.FromMilliseconds(200)),
+            observer);
+
+        var response = await generator.GenerateAsync(
+            Bot(catalogEnabled: false), "Hola", CancellationToken.None);
+
+        Assert.Equal(FakeLlmProvider.ReplyText, response.Text);
+        Assert.Equal(2, llm.Requests.Count);
+        Assert.Equal(FallbackModel, llm.Requests[1].Model);
+        Assert.Contains(observer.Events, item =>
+            item is { EventType: "attempt_failed", Attempt: "primary", FailureCategory: "timeout" });
+        Assert.Contains(observer.Events, item =>
+            item is { EventType: "attempt_succeeded", Attempt: "alternative", Model: FallbackModel });
+    }
+
+    [Fact]
+    public async Task GenerateAsync_AlternativeAttempt_IsLimitedByRemainingGenerationBudget()
+    {
+        var llm = new FakeLlmProvider
+        {
+            GenerateAsyncHandler = async (_, cancellationToken) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return new LlmResponse("No se alcanza", 0, 0);
+            },
+        };
+        var observer = new FakeLlmGenerationObserver();
+        var generator = Generator(
+            llm,
+            FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(60), TimeSpan.FromMilliseconds(90)),
+            observer);
+
+        var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None));
+
+        Assert.Equal(2, llm.Requests.Count);
+        Assert.Equal("budget_exhausted", exception.FailureCategory);
+        Assert.Single(observer.Events, item => item.EventType == "generation_budget_exhausted");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CallerCancelsWithBudget_PropagatesWithoutAlternative()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var llm = new FakeLlmProvider
+        {
+            GenerateAsyncHandler = async (_, cancellationToken) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return new LlmResponse("No se alcanza", 0, 0);
+            },
+        };
+        var observer = new FakeLlmGenerationObserver();
+        var generator = Generator(
+            llm,
+            FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(400)),
+            observer);
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(20));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", cancellation.Token));
+
+        Assert.Single(llm.Requests);
+        Assert.Contains(observer.Events, item => item.FailureCategory == "caller_cancellation");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithoutAlternativeModel_TimeoutStopsAfterOneInvocation()
+    {
+        var llm = new FakeLlmProvider
+        {
+            GenerateAsyncHandler = async (_, cancellationToken) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return new LlmResponse("No se alcanza", 0, 0);
+            },
+        };
+        var generator = Generator(
+            llm,
+            fallbackModel: null,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(25), TimeSpan.FromMilliseconds(50)),
+            new FakeLlmGenerationObserver());
+
+        await Assert.ThrowsAsync<LlmProviderException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None));
+
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NonTransientFailureWithBudget_DoesNotInvokeAlternative()
+    {
+        var llm = new FakeLlmProvider { ExceptionToThrow = new LlmProviderException("Solicitud inválida.") };
+        var generator = Generator(
+            llm,
+            FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100)),
+            new FakeLlmGenerationObserver());
+
+        await Assert.ThrowsAsync<LlmProviderException>(() =>
+            generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None));
+
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ObserverFails_DoesNotChangeSuccessfulResult()
+    {
+        var llm = new FakeLlmProvider();
+        var observer = new FakeLlmGenerationObserver
+        {
+            ExceptionToThrow = new InvalidOperationException("Fallo del registro."),
+        };
+        var generator = Generator(
+            llm,
+            FallbackModel,
+            LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100)),
+            observer);
+
+        var response = await generator.GenerateAsync(
+            Bot(catalogEnabled: false), "Hola", CancellationToken.None);
+
+        Assert.Equal(FakeLlmProvider.ReplyText, response.Text);
+    }
+
+    [Theory]
+    [InlineData(0, 25)]
+    [InlineData(-1, 25)]
+    [InlineData(301, 301)]
+    [InlineData(15, 0)]
+    [InlineData(15, -1)]
+    [InlineData(15, 601)]
+    [InlineData(26, 25)]
+    public void Create_InvalidTimeoutConfiguration_Throws(int attemptTimeoutSeconds, int generationBudgetSeconds)
+    {
+        Assert.ThrowsAny<ArgumentException>(() =>
+            LlmGenerationOptions.Create(attemptTimeoutSeconds, generationBudgetSeconds));
+    }
+
+    [Fact]
+    public void Create_WithoutExplicitTimeouts_UsesSandboxDefaults()
+    {
+        var options = LlmGenerationOptions.Create();
+
+        Assert.Equal(TimeSpan.FromSeconds(15), options.AttemptTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(25), options.GenerationBudget);
+    }
+
+    private static BotReplyGenerator Generator(
+        FakeLlmProvider llm,
+        string? fallbackModel,
+        LlmGenerationOptions options,
+        ILlmGenerationObserver observer) =>
+        new(
+            new FakeProductCatalogReader(),
+            llm,
+            fallbackModel,
+            options,
+            observer,
+            TimeProvider.System);
+
     private static BotConfig Bot(bool catalogEnabled) => new()
     {
         Id = Guid.NewGuid(),

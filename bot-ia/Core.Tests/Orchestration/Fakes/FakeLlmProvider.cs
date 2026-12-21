@@ -16,10 +16,17 @@ public sealed class FakeLlmProvider : ILlmProvider
 
     public Action<LlmRequest>? OnRequest { get; set; }
 
+    public Func<LlmRequest, CancellationToken, Task<LlmResponse>>? GenerateAsyncHandler { get; set; }
+
     public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
         OnRequest?.Invoke(request);
+
+        if (GenerateAsyncHandler is not null)
+        {
+            return GenerateAsyncHandler(request, cancellationToken);
+        }
 
         if (FailuresInOrder.TryDequeue(out var failure))
         {
