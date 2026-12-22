@@ -80,6 +80,20 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
         ArgumentNullException.ThrowIfNull(job);
 
         await using var scope = await TenantTransaction.BeginAsync(dataSource, job.TenantId, cancellationToken);
+        var id = await EnqueueAsync(scope, job, cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+        return id;
+    }
+
+    /// <summary>
+    /// Inserta el job pendiente dentro de una transacción existente, sin confirmarla: así puede
+    /// ser atómico con otras escrituras. La transacción debe ser del mismo tenant del job.
+    /// </summary>
+    public static async Task<Guid> EnqueueAsync(TenantTransaction scope, NewJob job, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(job);
+
         await using var command = scope.CreateCommand(Insert);
         command.Parameters.AddWithValue("tenant_id", job.TenantId);
         command.Parameters.AddWithValue("product_code", ProductCode);
@@ -87,10 +101,8 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
         command.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Jsonb) { Value = job.PayloadJson });
         command.Parameters.AddWithValue("available_at", job.AvailableAt.ToUniversalTime());
 
-        var id = (Guid)(await command.ExecuteScalarAsync(cancellationToken)
+        return (Guid)(await command.ExecuteScalarAsync(cancellationToken)
             ?? throw new InvalidOperationException("La base no devolvió el id del job encolado."));
-        await scope.CommitAsync(cancellationToken);
-        return id;
     }
 
     public async Task<ClaimedJob?> ClaimNextAsync(CancellationToken cancellationToken)

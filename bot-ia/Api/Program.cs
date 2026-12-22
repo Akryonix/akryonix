@@ -1,11 +1,13 @@
 using System.Text.Json;
 using Akryonix.BotIa.Api.Auth;
 using Akryonix.BotIa.Api.Endpoints;
+using Akryonix.BotIa.Api.Webhooks;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
 using Akryonix.BotIa.Infrastructure.Catalog;
 using Akryonix.BotIa.Infrastructure.Llm;
+using Akryonix.BotIa.Infrastructure.Webhooks;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -56,6 +58,11 @@ builder.Services.AddHttpClient<ILlmProvider, GeminiLlmProvider>(client =>
     client.BaseAddress = new Uri(GeminiLlmProvider.BaseAddress);
 });
 
+// Webhook de Telegram: deshabilitado por defecto (Telegram:Webhook:Enabled).
+builder.Services.AddSingleton<TelegramWebhookAuthenticator>();
+builder.Services.AddSingleton<ITelegramWebhookIngestor>(serviceProvider =>
+    new PostgresTelegramWebhookIngestor(serviceProvider.GetRequiredService<NpgsqlDataSource>(), TimeProvider.System));
+
 var app = builder.Build();
 
 app.UseCors("Panel");
@@ -63,6 +70,7 @@ app.UseMiddleware<ApiKeyMiddleware>();
 app.MapOpenApi();
 app.MapBotEndpoints();
 app.MapProductEndpoints();
+app.MapTelegramWebhookEndpoints();
 
 app.Run();
 
