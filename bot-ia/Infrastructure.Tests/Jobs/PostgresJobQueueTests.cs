@@ -18,7 +18,7 @@ namespace Akryonix.BotIa.Infrastructure.Tests.Jobs;
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 [Trait("Category", "Integration")]
-public class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLifetime
+public partial class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLifetime
 {
     private static readonly Guid TenantId = SeedData.QuitoTenantId;
     private static readonly Guid OtherTenantId = SeedData.CaracasTenantId;
@@ -79,7 +79,7 @@ public class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLifetime
     {
         await using var scope = await TenantTransaction.BeginAsync(database.DataSource, tenantId, CancellationToken.None);
         await using var command = scope.CreateCommand("""
-            SELECT status, attempts, max_attempts, product_code, job_type, payload::text, available_at, locked_at
+            SELECT status, attempts, max_attempts, product_code, job_type, payload::text, available_at, locked_at, last_error
             FROM jobs WHERE tenant_id = @t AND id = @id
             """);
         command.Parameters.AddWithValue("t", tenantId);
@@ -89,14 +89,16 @@ public class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLifetime
         return new JobRow(
             reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetString(3), reader.GetString(4),
             reader.GetString(5), reader.GetFieldValue<DateTimeOffset>(6),
-            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7));
+            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8));
     }
 
-    private async Task UpdateOwnJobAsync(Guid id, string setClause)
+    private async Task UpdateOwnJobAsync(Guid id, string setClause, Guid? tenantId = null)
     {
-        await using var scope = await TenantTransaction.BeginAsync(database.DataSource, TenantId, CancellationToken.None);
+        var tenant = tenantId ?? TenantId;
+        await using var scope = await TenantTransaction.BeginAsync(database.DataSource, tenant, CancellationToken.None);
         await using var command = scope.CreateCommand($"UPDATE jobs SET {setClause} WHERE tenant_id = @t AND id = @id");
-        command.Parameters.AddWithValue("t", TenantId);
+        command.Parameters.AddWithValue("t", tenant);
         command.Parameters.AddWithValue("id", id);
         Assert.Equal(1, await command.ExecuteNonQueryAsync());
         await scope.CommitAsync(CancellationToken.None);
@@ -104,7 +106,7 @@ public class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLifetime
 
     private sealed record JobRow(
         string Status, int Attempts, int MaxAttempts, string ProductCode, string JobType, string Payload,
-        DateTimeOffset AvailableAt, DateTimeOffset? LockedAt);
+        DateTimeOffset AvailableAt, DateTimeOffset? LockedAt, string? LastError);
 
     // ---------- Encolar ----------
 

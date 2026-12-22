@@ -22,4 +22,27 @@ public interface IJobQueue
     /// válida (otro worker lo reclamó, ya estaba completado o no existe para ese tenant).
     /// </summary>
     Task<bool> CompleteAsync(ClaimedJob job, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Registra el fallo del job reclamado, sin incrementar los intentos (solo el reclamo los incrementa).
+    /// Con <paramref name="retryAt"/> y intentos restantes vuelve a <c>pending</c> disponible en ese
+    /// instante; sin <paramref name="retryAt"/> o sin intentos restantes pasa a <c>failed</c>.
+    /// Devuelve <c>false</c> si la reclamación ya no es válida.
+    /// </summary>
+    /// <param name="job">Job reclamado que falló.</param>
+    /// <param name="retryAt">Instante de reintento explícito, o <c>null</c> para fallo definitivo.</param>
+    /// <param name="cancellationToken">Token de cancelación.</param>
+    Task<bool> FailAsync(ClaimedJob job, DateTimeOffset? retryAt, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Recupera los jobs de un tenant que siguen en <c>processing</c> con <c>locked_at</c> anterior a
+    /// <paramref name="staleBefore"/>. Con intentos restantes vuelven a <c>pending</c> disponibles en
+    /// <paramref name="retryAt"/>; sin intentos pasan a <c>failed</c>. Devuelve cuántos jobs cambió.
+    /// El llamador decide los instantes y el tenant: la cola no tiene reloj ni política propia.
+    /// </summary>
+    Task<int> RecoverStaleJobsAsync(
+        Guid tenantId,
+        DateTimeOffset staleBefore,
+        DateTimeOffset retryAt,
+        CancellationToken cancellationToken);
 }
