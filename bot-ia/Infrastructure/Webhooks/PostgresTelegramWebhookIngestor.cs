@@ -41,10 +41,20 @@ public sealed class PostgresTelegramWebhookIngestor : ITelegramWebhookIngestor
         """;
 
     private const string InsertEvent = """
-        INSERT INTO webhook_events (tenant_id, channel_id, event_type, payload, payload_hash)
-        VALUES (@tenant_id, @channel_id, @event_type, @payload, @payload_hash)
-        ON CONFLICT ON CONSTRAINT uq_webhook_events_dedupe DO NOTHING
+        INSERT INTO webhook_events
+            (tenant_id, channel_id, event_type, payload, payload_hash, telegram_update_id)
+        VALUES
+            (@tenant_id, @channel_id, @event_type, @payload, @payload_hash, @telegram_update_id)
+        ON CONFLICT DO NOTHING
         RETURNING id
+        """;
+
+    private const string FindDuplicateUpdate = """
+        SELECT 1
+        FROM webhook_events
+        WHERE tenant_id = @tenant_id
+          AND channel_id = @channel_id
+          AND telegram_update_id = @telegram_update_id
         """;
 
     private readonly NpgsqlDataSource _dataSource;
@@ -108,13 +118,23 @@ public sealed class PostgresTelegramWebhookIngestor : ITelegramWebhookIngestor
             insert.Parameters.AddWithValue("event_type", EventType);
             insert.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Jsonb) { Value = update.PayloadJson });
             insert.Parameters.AddWithValue("payload_hash", update.PayloadHash);
+            insert.Parameters.AddWithValue("telegram_update_id", update.UpdateId);
             eventId = await insert.ExecuteScalarAsync(cancellationToken) as Guid?;
         }
 
         if (eventId is null)
         {
-            // Ya estaba guardado (reintento de Telegram): se reconoce sin crear otro job.
-            return WebhookIngestionOutcome.Duplicate;
+            await using var duplicate = scope.CreateCommand(FindDuplicateUpdate);
+            duplicate.Parameters.AddWithValue("tenant_id", tenantId);
+            duplicate.Parameters.AddWithValue("channel_id", channelId);
+            duplicate.Parameters.AddWithValue("telegram_update_id", update.UpdateId);
+            if (await duplicate.ExecuteScalarAsync(cancellationToken) is not null)
+            {
+                // Ya estaba guardado el mismo update de Telegram: no se crea otro job.
+                return WebhookIngestionOutcome.Duplicate;
+            }
+
+            throw new InvalidOperationException("El evento webhook entró en conflicto con datos persistidos.");
         }
 
         // El job solo referencia el evento guardado; el payload de Telegram no se copia.

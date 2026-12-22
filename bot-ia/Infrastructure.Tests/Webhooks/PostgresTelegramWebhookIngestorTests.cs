@@ -4,6 +4,7 @@ using Akryonix.BotIa.Infrastructure.Persistence;
 using Akryonix.BotIa.Infrastructure.Jobs;
 using Akryonix.BotIa.Infrastructure.Tests.Database;
 using Akryonix.BotIa.Infrastructure.Webhooks;
+using Npgsql;
 
 namespace Akryonix.BotIa.Infrastructure.Tests.Webhooks;
 
@@ -67,9 +68,9 @@ public class PostgresTelegramWebhookIngestorTests(DatabaseFixture database) : IA
         return (accountId, channelId);
     }
 
-    private static TelegramWebhookUpdate Update(string? text = null)
+    private static TelegramWebhookUpdate Update(string? text = null, long? updateId = null)
     {
-        var body = $"{{\"update_id\":{Random.Shared.Next(1, int.MaxValue)},\"message\":{{\"text\":\"{text ?? Guid.NewGuid().ToString("N")}\"}}}}";
+        var body = $"{{\"update_id\":{updateId ?? Random.Shared.Next(1, int.MaxValue)},\"message\":{{\"text\":\"{text ?? Guid.NewGuid().ToString("N")}\"}}}}";
         return TelegramWebhookUpdate.Parse(Encoding.UTF8.GetBytes(body));
     }
 
@@ -103,6 +104,7 @@ public class PostgresTelegramWebhookIngestorTests(DatabaseFixture database) : IA
         await using var scope = await TenantTransaction.BeginAsync(database.DataSource, TenantId, CancellationToken.None);
         await using var command = scope.CreateCommand("""
             SELECT e.id::text, e.event_type, e.status, e.payload_hash, e.payload::text,
+                   e.telegram_update_id,
                    j.job_type, j.status, j.product_code, j.payload::text
             FROM webhook_events e
             JOIN jobs j ON j.tenant_id = e.tenant_id AND j.payload->>'webhook_event_id' = e.id::text
@@ -116,11 +118,12 @@ public class PostgresTelegramWebhookIngestorTests(DatabaseFixture database) : IA
         Assert.Equal("pending", reader.GetString(2));
         Assert.Equal(update.PayloadHash, reader.GetString(3));
         Assert.Contains("contenido-que-no-debe-estar-en-el-job", reader.GetString(4));
-        Assert.Equal("process_webhook_event", reader.GetString(5));
-        Assert.Equal("pending", reader.GetString(6));
-        Assert.Equal("bot_ia", reader.GetString(7));
-        Assert.DoesNotContain("contenido-que-no-debe-estar-en-el-job", reader.GetString(8));
-        Assert.Contains(reader.GetString(0), reader.GetString(8));
+        Assert.Equal(update.UpdateId, reader.GetInt64(5));
+        Assert.Equal("process_webhook_event", reader.GetString(6));
+        Assert.Equal("pending", reader.GetString(7));
+        Assert.Equal("bot_ia", reader.GetString(8));
+        Assert.DoesNotContain("contenido-que-no-debe-estar-en-el-job", reader.GetString(9));
+        Assert.Contains(reader.GetString(0), reader.GetString(9));
     }
 
     [Fact]
@@ -134,6 +137,100 @@ public class PostgresTelegramWebhookIngestorTests(DatabaseFixture database) : IA
         Assert.Equal(WebhookIngestionOutcome.Duplicate, await ingestor.IngestAsync(account, update, CancellationToken.None));
 
         Assert.Equal((1, 1), await CountAsync(TenantId, channelId));
+    }
+
+    [Fact]
+    public async Task IngestAsync_SameUpdateIdWithDifferentJsonFormatting_IsDuplicate()
+    {
+        var (account, channelId) = await CreateChannelAsync(TenantId);
+        var updateId = Random.Shared.Next(1, int.MaxValue);
+        var compact = TelegramWebhookUpdate.Parse(Encoding.UTF8.GetBytes(
+            $"{{\"update_id\":{updateId},\"message\":{{\"text\":\"hola\"}}}}"));
+        var formatted = TelegramWebhookUpdate.Parse(Encoding.UTF8.GetBytes(
+            $"{{ \"message\": {{ \"text\": \"hola\" }}, \"update_id\": {updateId} }}"));
+        var ingestor = CreateIngestor();
+
+        Assert.NotEqual(compact.PayloadHash, formatted.PayloadHash);
+        Assert.Equal(WebhookIngestionOutcome.Accepted,
+            await ingestor.IngestAsync(account, compact, CancellationToken.None));
+        Assert.Equal(WebhookIngestionOutcome.Duplicate,
+            await ingestor.IngestAsync(account, formatted, CancellationToken.None));
+        Assert.Equal((1, 1), await CountAsync(TenantId, channelId));
+    }
+
+    [Fact]
+    public async Task IngestAsync_SameUpdateIdInDifferentChannels_PersistsBoth()
+    {
+        var (accountA, channelA) = await CreateChannelAsync(TenantId);
+        var (accountB, channelB) = await CreateChannelAsync(TenantId);
+        var update = Update(updateId: Random.Shared.Next(1, int.MaxValue));
+        var ingestor = CreateIngestor();
+
+        Assert.Equal(WebhookIngestionOutcome.Accepted,
+            await ingestor.IngestAsync(accountA, update, CancellationToken.None));
+        Assert.Equal(WebhookIngestionOutcome.Accepted,
+            await ingestor.IngestAsync(accountB, update, CancellationToken.None));
+        Assert.Equal((1, 1), await CountAsync(TenantId, channelA));
+        Assert.Equal((1, 1), await CountAsync(TenantId, channelB));
+    }
+
+    [Fact]
+    public async Task Migration_ConflictingTelegramUpdateIds_RejectsConflict()
+    {
+        var (_, channelId) = await CreateChannelAsync(TenantId);
+        var updateId = Random.Shared.Next(1, int.MaxValue);
+
+        await using var scope = await TenantTransaction.BeginAsync(database.DataSource, TenantId, CancellationToken.None);
+        async Task InsertAsync(string hash)
+        {
+            await using var command = scope.CreateCommand("""
+                INSERT INTO webhook_events
+                    (tenant_id, channel_id, event_type, payload, payload_hash, telegram_update_id)
+                VALUES
+                    (@t, @c, 'telegram_update', @payload::jsonb, @hash, @update_id)
+                """);
+            command.Parameters.AddWithValue("t", TenantId);
+            command.Parameters.AddWithValue("c", channelId);
+            command.Parameters.AddWithValue("payload", $"{{\"update_id\":{updateId}}}");
+            command.Parameters.AddWithValue("hash", hash);
+            command.Parameters.AddWithValue("update_id", updateId);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await InsertAsync(Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
+        var exception = await Assert.ThrowsAsync<PostgresException>(() =>
+            InsertAsync(Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N")));
+
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, exception.SqlState);
+        Assert.Equal("uq_webhook_events_telegram_update", exception.ConstraintName);
+    }
+
+    [Fact]
+    public async Task IngestAsync_UnexpectedPayloadHashConflict_IsNotAcknowledgedAsDuplicate()
+    {
+        var (account, channelId) = await CreateChannelAsync(TenantId);
+        var update = Update();
+        await using (var scope = await TenantTransaction.BeginAsync(database.DataSource, TenantId, CancellationToken.None))
+        {
+            await using var command = scope.CreateCommand("""
+                INSERT INTO webhook_events
+                    (tenant_id, channel_id, event_type, payload, payload_hash, telegram_update_id)
+                VALUES
+                    (@t, @c, 'telegram_update', @payload::jsonb, @hash, @other_update_id)
+                """);
+            command.Parameters.AddWithValue("t", TenantId);
+            command.Parameters.AddWithValue("c", channelId);
+            command.Parameters.AddWithValue("payload", $"{{\"update_id\":{update.UpdateId + 1}}}");
+            command.Parameters.AddWithValue("hash", update.PayloadHash);
+            command.Parameters.AddWithValue("other_update_id", update.UpdateId + 1);
+            await command.ExecuteNonQueryAsync();
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateIngestor().IngestAsync(account, update, CancellationToken.None));
+
+        Assert.Equal((1, 0), await CountAsync(TenantId, channelId));
     }
 
     [Fact]

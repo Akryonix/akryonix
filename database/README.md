@@ -10,6 +10,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/001_initial_schema.sql`](migrations/001_initial_schema.sql) — esquema inicial multi-tenant, catálogo SaaS, canales, bots, conversaciones, mensajes, leads y cola de trabajos.
   * [`database/migrations/002_bot_phase.sql`](migrations/002_bot_phase.sql) — roles (`akryonix_owner`, `akryonix_app`), RLS, conocimiento vectorial y autenticación.
   * [`database/migrations/003_telegram_channel.sql`](migrations/003_telegram_channel.sql) — habilitación del canal `telegram` en `channels.type`.
+  * [`database/migrations/004_telegram_update_id.sql`](migrations/004_telegram_update_id.sql) — idempotencia durable de updates de Telegram por tenant, canal y `update_id`.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -18,6 +19,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
 psql "$DATABASE_URL" -f database/migrations/001_initial_schema.sql
 psql "$DATABASE_URL" -f database/migrations/002_bot_phase.sql
 psql "$DATABASE_URL" -f database/migrations/003_telegram_channel.sql
+psql "$DATABASE_URL" -f database/migrations/004_telegram_update_id.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
@@ -116,9 +118,10 @@ Akryonix utiliza un modelo de **Base de Datos Compartida + Esquema Compartido (P
     * `claim_next_job(p_product_code)` — polling del worker con `FOR UPDATE SKIP LOCKED` *(sin worker implementado)*.
     * `release_stale_jobs(p_timeout)` — liberar jobs trabados *(sin invocación periódica implementada)*.
   * Las funciones de autenticación devuelven solo registros vigentes (no expirados, no usados, no revocados). El consumo desde backend (fijar `app.current_tenant` y actualizar la fila bajo RLS) **aún no está implementado**.
-* **Webhooks e Idempotencia:** *(esquema creado; flujo de aplicación no implementado)*
+* **Webhooks e Idempotencia:**
   * Diseño objetivo: cada webhook entrante se guarda apenas llega en `webhook_events` y se procesa después por la cola (job `process_webhook_event`). El payload crudo vive aquí; `messages` ya no tiene `raw_payload`.
-  * `webhook_events` tiene `UNIQUE (tenant_id, channel_id, payload_hash)`: el backend **deberá** calcular el SHA-256 del cuerpo para descartar reintentos antes de encolar *(no implementado aún)*.
+  * `webhook_events` conserva `UNIQUE (tenant_id, channel_id, payload_hash)` y el backend calcula el SHA-256 del cuerpo crudo para reconocer entregas exactamente iguales.
+  * Los eventos `telegram_update` requieren `telegram_update_id` no negativo y son únicos por `(tenant_id, channel_id, telegram_update_id)`, aunque cambie el formato JSON del reintento.
   * `messages` mantiene su índice único parcial sobre `(tenant_id, external_message_id)` como segunda barrera.
   * Depuración periódica de `webhook_events` ya procesados (ej. más de 30 días): recomendación operativa **no implementada**.
 * **Canales:**
