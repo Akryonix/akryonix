@@ -60,6 +60,35 @@ contrato usan `snake_case`.
 La vista previa usa Gemini por REST y no guarda conversaciones. Si el bot tiene `catalog`
 habilitado, incluye sus productos activos en el contexto enviado al modelo.
 
+## Webhook de Telegram
+
+`POST /webhooks/telegram/{externalAccountId}` recibe updates de Telegram. No usa `X-Api-Key`:
+cada cuenta externa se autentica con su propio secreto en el encabezado
+`X-Telegram-Bot-Api-Secret-Token`. Está **deshabilitado por defecto** y falla cerrado.
+
+Configuración (user-secrets o variables de entorno; nunca en `appsettings.json`):
+
+```powershell
+dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Enabled" "true"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Secrets:<externalAccountId>" "secreto-de-la-cuenta"
+```
+
+Variables equivalentes: `Telegram__Webhook__Enabled` y `Telegram__Webhook__Secrets__<externalAccountId>`.
+`externalAccountId` solo admite letras, números, `_` y `-`, y debe coincidir con
+`channels.external_account_id` de un canal `telegram` activo. El secreto de una cuenta no autentica otra.
+
+| Respuesta | Causa |
+| --- | --- |
+| 200 | Evento guardado y job encolado, o duplicado ya aceptado. |
+| 400 | Cuerpo no JSON, no objeto o sin `update_id` entero válido. |
+| 401 | Secreto ausente, inválido, repetido o no configurado para la cuenta. |
+| 403 / 404 | Canal inactivo / webhook deshabilitado, cuenta o canal desconocidos. |
+| 413 | Cuerpo mayor a 1 MiB. |
+| 500 | Falla de persistencia (sin detalles ni payload). |
+
+El evento y el job se guardan en una sola transacción; la respuesta 200 se envía después del commit.
+El tenant se obtiene de la cuenta, nunca del JSON. Esta ruta solo registra: no procesa mensajes.
+
 ## OpenAPI
 
 El documento generado está disponible sin API key en:

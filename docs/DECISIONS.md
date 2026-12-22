@@ -75,6 +75,11 @@ Fuente única sobre el estado de decisiones de negocio/arquitectura, confirmacio
 - **Decisión:** Solo el dueño (`owner`) y los empleados con permiso explícito de verificación de pagos pueden verificar pagos.
 - **Pendiente:** Modelo completo de roles y permisos.
 
+### `ACR-F2-A4` — Recepción de webhooks de Telegram *(Implementada; pendiente de revisión del dueño)*
+- **Diseño implementado:** `POST /webhooks/telegram/{externalAccountId}`, fuera de `/api` (no usa `X-Api-Key`). Cada cuenta se autentica con su propio secreto en `X-Telegram-Bot-Api-Secret-Token`, comparado en tiempo constante; no existe un secreto global. Deshabilitado por defecto (`Telegram:Webhook:Enabled`).
+- **Persistencia:** el tenant y el canal salen de `resolve_channel_tenant` (nunca del JSON) y se confirman dentro de `TenantTransaction`. El evento (`webhook_events`, deduplicado por `uq_webhook_events_dedupe`) y un job `process_webhook_event` que solo referencia el evento se guardan en una única transacción; los duplicados se reconocen con 200 sin crear otro job.
+- **Fuera de alcance:** idempotencia de extremo a extremo por `update_id`, worker que procese los jobs y llamadas a `setWebhook`.
+
 ---
 
 ## 3. Invariantes críticos de negocio
