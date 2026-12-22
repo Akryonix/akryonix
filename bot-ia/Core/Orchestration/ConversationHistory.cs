@@ -35,4 +35,21 @@ public static class ConversationHistory
 
         return turns.Count <= MaxMessages ? turns : turns.GetRange(turns.Count - MaxMessages, MaxMessages);
     }
+
+    /// <summary>
+    /// Historial para responder a <paramref name="current"/> en un procesamiento diferido: excluye el
+    /// propio mensaje, los posteriores a él y las respuestas salientes en cola o fallidas, porque el
+    /// cliente nunca las recibió. Luego aplica el mismo límite de <see cref="MaxMessages"/>.
+    /// </summary>
+    public static IReadOnlyList<LlmChatTurn> ToTurnsBefore(IEnumerable<Message> messages, Message current)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(current);
+
+        return ToTurns(messages.Where(message =>
+            message.Id != current.Id &&
+            message.CreatedAt <= current.CreatedAt &&
+            !(message.Direction == MessageDirection.Outbound &&
+              message.Status is MessageStatus.Queued or MessageStatus.Failed)));
+    }
 }

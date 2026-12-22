@@ -119,7 +119,7 @@ public sealed class TelegramWebhookEventJobHandler : IJobHandler
         return JobExecutionResult.Completed();
     }
 
-    private static bool TryReadEventId(string payloadJson, out Guid eventId)
+    internal static bool TryReadEventId(string payloadJson, out Guid eventId)
     {
         eventId = Guid.Empty;
         try
@@ -190,62 +190,13 @@ public sealed class TelegramWebhookEventJobHandler : IJobHandler
         }
     }
 
-    private static EventClassification Classify(string eventType, string payloadJson)
-    {
-        if (eventType != PostgresTelegramWebhookIngestor.EventType)
+    private static EventClassification Classify(string eventType, string payloadJson) =>
+        TelegramInboundMessageParser.Parse(eventType, payloadJson, out _) switch
         {
-            return EventClassification.Ignored;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payloadJson);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return EventClassification.Malformed;
-            }
-
-            if (!root.TryGetProperty("message", out var message))
-            {
-                return EventClassification.Ignored;
-            }
-
-            if (message.ValueKind != JsonValueKind.Object)
-            {
-                return EventClassification.Malformed;
-            }
-
-            if (!message.TryGetProperty("text", out var text))
-            {
-                return EventClassification.Ignored;
-            }
-
-            if (text.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(text.GetString()) ||
-                !message.TryGetProperty("message_id", out var messageId) ||
-                messageId.ValueKind != JsonValueKind.Number ||
-                !messageId.TryGetInt64(out var parsedMessageId) ||
-                parsedMessageId < 0 ||
-                !message.TryGetProperty("chat", out var chat) ||
-                chat.ValueKind != JsonValueKind.Object ||
-                !chat.TryGetProperty("type", out var chatType) ||
-                chatType.ValueKind != JsonValueKind.String ||
-                !chat.TryGetProperty("id", out var chatId) ||
-                chatId.ValueKind != JsonValueKind.Number ||
-                !chatId.TryGetInt64(out _))
-            {
-                return EventClassification.Malformed;
-            }
-
-            return chatType.GetString() == "private"
-                ? EventClassification.Supported
-                : EventClassification.Ignored;
-        }
-        catch (JsonException)
-        {
-            return EventClassification.Malformed;
-        }
-    }
+            TelegramUpdateKind.Supported => EventClassification.Supported,
+            TelegramUpdateKind.Ignored => EventClassification.Ignored,
+            _ => EventClassification.Malformed,
+        };
 
     private readonly record struct StoredEvent(
         Guid ChannelId,

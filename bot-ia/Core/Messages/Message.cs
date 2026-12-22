@@ -74,7 +74,32 @@ public sealed record Message
         MessageSenderType senderType,
         string text,
         DateTimeOffset sentAt,
-        LlmResponse? llmResponse = null)
+        LlmResponse? llmResponse = null) =>
+        Outbound(id, tenantId, conversationId, senderType, text, sentAt, llmResponse, MessageStatus.Sent);
+
+    /// <summary>
+    /// Respuesta generada y persistida, pendiente de envío (estado <c>queued</c>). Todavía no se
+    /// entregó al cliente: no debe tratarse como un mensaje que el cliente ya recibió.
+    /// </summary>
+    public static Message QueuedOutboundText(
+        Guid id,
+        Guid tenantId,
+        Guid conversationId,
+        MessageSenderType senderType,
+        string text,
+        DateTimeOffset queuedAt,
+        LlmResponse? llmResponse = null) =>
+        Outbound(id, tenantId, conversationId, senderType, text, queuedAt, llmResponse, MessageStatus.Queued);
+
+    private static Message Outbound(
+        Guid id,
+        Guid tenantId,
+        Guid conversationId,
+        MessageSenderType senderType,
+        string text,
+        DateTimeOffset createdAt,
+        LlmResponse? llmResponse,
+        MessageStatus status)
     {
         ArgumentNullException.ThrowIfNull(text);
 
@@ -96,10 +121,10 @@ public sealed record Message
             Direction = MessageDirection.Outbound,
             SenderType = senderType,
             Content = text,
-            Status = MessageStatus.Sent,
+            Status = status,
             InputTokens = llmResponse?.InputTokens ?? 0,
             OutputTokens = llmResponse?.OutputTokens ?? 0,
-            CreatedAt = sentAt,
+            CreatedAt = createdAt,
         };
     }
 }
