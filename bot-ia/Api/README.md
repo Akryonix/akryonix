@@ -70,12 +70,17 @@ Configuración (user-secrets o variables de entorno; nunca en `appsettings.json`
 
 ```powershell
 dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Enabled" "true"
-dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Secrets:<externalAccountId>" "secreto-de-la-cuenta"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Accounts:0:ExternalAccountId" "<externalAccountId>"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Webhook:Accounts:0:Secret" "secreto-de-la-cuenta"
 ```
 
-Variables equivalentes: `Telegram__Webhook__Enabled` y `Telegram__Webhook__Secrets__<externalAccountId>`.
-`externalAccountId` solo admite letras, números, `_` y `-`, y debe coincidir con
-`channels.external_account_id` de un canal `telegram` activo. El secreto de una cuenta no autentica otra.
+Variables equivalentes: `Telegram__Webhook__Enabled`,
+`Telegram__Webhook__Accounts__0__ExternalAccountId` y `Telegram__Webhook__Accounts__0__Secret`.
+Para agregar cuentas se usan índices contiguos (`1`, `2`, ...). `externalAccountId` solo admite
+letras ASCII, números, `_` y `-`, distingue mayúsculas de minúsculas y debe coincidir exactamente
+con `channels.external_account_id` de un canal `telegram` activo. Cada secreto debe ser único entre
+cuentas y contener de 1 a 256 letras ASCII, números, `_` o `-`. Una configuración incompleta,
+duplicada o ambigua se rechaza por completo; el esquema anterior de claves por cuenta no se admite.
 
 | Respuesta | Causa |
 | --- | --- |

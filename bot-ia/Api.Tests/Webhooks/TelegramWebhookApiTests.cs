@@ -21,7 +21,10 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
 
     private readonly FakeTelegramWebhookIngestor _ingestor = new();
 
-    private HttpClient CreateClient(bool? enabled = true, bool configureSecrets = true)
+    private HttpClient CreateClient(
+        bool? enabled = true,
+        bool configureAccounts = true,
+        IReadOnlyDictionary<string, string?>? accountConfiguration = null)
     {
         var host = factory.WithWebHostBuilder(builder =>
         {
@@ -33,10 +36,20 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
                     values["Telegram:Webhook:Enabled"] = enabled.Value.ToString();
                 }
 
-                if (configureSecrets)
+                if (configureAccounts)
                 {
-                    values["Telegram:Webhook:Secrets:cuentaA"] = SecretA;
-                    values["Telegram:Webhook:Secrets:cuentaB"] = SecretB;
+                    values["Telegram:Webhook:Accounts:0:ExternalAccountId"] = "cuentaA";
+                    values["Telegram:Webhook:Accounts:0:Secret"] = SecretA;
+                    values["Telegram:Webhook:Accounts:1:ExternalAccountId"] = "cuentaB";
+                    values["Telegram:Webhook:Accounts:1:Secret"] = SecretB;
+                }
+
+                if (accountConfiguration is not null)
+                {
+                    foreach (var (key, value) in accountConfiguration)
+                    {
+                        values[key] = value;
+                    }
                 }
 
                 configuration.AddInMemoryCollection(values);
@@ -70,7 +83,7 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
     [Fact]
     public async Task Post_NotConfigured_FailsClosedWithoutCallingIngestor()
     {
-        using var client = CreateClient(enabled: null, configureSecrets: false);
+        using var client = CreateClient(enabled: null, configureAccounts: false);
 
         var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
 
@@ -92,7 +105,7 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
     [Fact]
     public async Task Post_EnabledWithoutSecretForAccount_Returns401()
     {
-        using var client = CreateClient(configureSecrets: false);
+        using var client = CreateClient(configureAccounts: false);
 
         var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
 
@@ -143,6 +156,117 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
         using var client = CreateClient();
 
         var response = await client.SendAsync(Request("cuentaB", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Fact]
+    public async Task Post_AccountsDifferingOnlyInCase_ResolveWithOrdinalEquality()
+    {
+        var configuration = AccountBindings(
+            ("cuentaA", SecretA),
+            ("CuentaA", SecretB));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var lowerCaseResponse = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+        var upperCaseResponse = await client.SendAsync(Request("CuentaA", ValidBody, SecretB));
+
+        Assert.Equal(HttpStatusCode.OK, lowerCaseResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, upperCaseResponse.StatusCode);
+        Assert.Equal(2, _ingestor.Calls.Count);
+    }
+
+    [Fact]
+    public async Task Post_TwoAccountsWithDifferentSecrets_AuthenticatesEachAccount()
+    {
+        using var client = CreateClient();
+
+        var firstResponse = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+        var secondResponse = await client.SendAsync(Request("cuentaB", ValidBody, SecretB));
+
+        Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+        Assert.Equal(2, _ingestor.Calls.Count);
+    }
+
+    [Fact]
+    public async Task Post_TwoAccountsWithSameSecret_FailsClosed()
+    {
+        var configuration = AccountBindings(
+            ("cuentaA", SecretA),
+            ("cuentaB", SecretA));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Fact]
+    public async Task Post_DuplicateAccountBindings_FailClosed()
+    {
+        var configuration = AccountBindings(
+            ("cuentaA", SecretA),
+            ("cuentaA", SecretB));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Fact]
+    public async Task Post_OneMalformedAccountBinding_FailsAllBindingsClosed()
+    {
+        var configuration = AccountBindings(("cuentaA", SecretA), ("cuentaB", null));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("secreto.no-valido")]
+    [InlineData("secretoñ")]
+    public async Task Post_InvalidConfiguredSecretFormat_FailsClosed(string secret)
+    {
+        var configuration = AccountBindings(("cuentaA", secret));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Fact]
+    public async Task Post_ConfiguredSecretOver256Characters_FailsClosed()
+    {
+        var configuration = AccountBindings(("cuentaA", new string('a', 257)));
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_ingestor.Calls);
+    }
+
+    [Fact]
+    public async Task Post_LegacyAccountKeyConfiguration_DoesNotAuthenticate()
+    {
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Telegram:Webhook:Secrets:cuentaA"] = SecretA,
+        };
+        using var client = CreateClient(configureAccounts: false, accountConfiguration: configuration);
+
+        var response = await client.SendAsync(Request("cuentaA", ValidBody, SecretA));
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(_ingestor.Calls);
@@ -296,6 +420,22 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
         var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    private static IReadOnlyDictionary<string, string?> AccountBindings(
+        params (string AccountId, string? Secret)[] bindings)
+    {
+        var values = new Dictionary<string, string?>();
+        for (var index = 0; index < bindings.Length; index++)
+        {
+            values[$"Telegram:Webhook:Accounts:{index}:ExternalAccountId"] = bindings[index].AccountId;
+            if (bindings[index].Secret is not null)
+            {
+                values[$"Telegram:Webhook:Accounts:{index}:Secret"] = bindings[index].Secret;
+            }
+        }
+
+        return values;
     }
 
     /// <summary>Flujo sin longitud conocida: fuerza la lectura con tope del cuerpo.</summary>
