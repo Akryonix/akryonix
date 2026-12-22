@@ -231,10 +231,14 @@ public class BotReplyGeneratorTests
     [Fact]
     public async Task GenerateAsync_AlternativeAttempt_IsLimitedByRemainingGenerationBudget()
     {
+        var timeProvider = new ManualTimeProvider();
+        var attempt = 0;
         var llm = new FakeLlmProvider
         {
             GenerateAsyncHandler = async (_, cancellationToken) =>
             {
+                attempt++;
+                timeProvider.Advance(TimeSpan.FromMilliseconds(attempt == 1 ? 60 : 30));
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
                 return new LlmResponse("No se alcanza", 0, 0);
             },
@@ -244,7 +248,8 @@ public class BotReplyGeneratorTests
             llm,
             FallbackModel,
             LlmGenerationOptions.Create(TimeSpan.FromMilliseconds(60), TimeSpan.FromMilliseconds(90)),
-            observer);
+            observer,
+            timeProvider);
 
         var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
             generator.GenerateAsync(Bot(catalogEnabled: false), "Hola", CancellationToken.None));
@@ -252,6 +257,9 @@ public class BotReplyGeneratorTests
         Assert.Equal(2, llm.Requests.Count);
         Assert.Equal("budget_exhausted", exception.FailureCategory);
         Assert.Single(observer.Events, item => item.EventType == "generation_budget_exhausted");
+        Assert.Equal(
+            [TimeSpan.FromMilliseconds(60), TimeSpan.FromMilliseconds(30)],
+            timeProvider.CreatedDueTimes);
     }
 
     [Fact]
@@ -367,14 +375,15 @@ public class BotReplyGeneratorTests
         FakeLlmProvider llm,
         string? fallbackModel,
         LlmGenerationOptions options,
-        ILlmGenerationObserver observer) =>
+        ILlmGenerationObserver observer,
+        TimeProvider? timeProvider = null) =>
         new(
             new FakeProductCatalogReader(),
             llm,
             fallbackModel,
             options,
             observer,
-            TimeProvider.System);
+            timeProvider ?? TimeProvider.System);
 
     private static BotConfig Bot(bool catalogEnabled) => new()
     {
