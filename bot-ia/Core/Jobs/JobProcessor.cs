@@ -87,7 +87,9 @@ public sealed class JobProcessor
             JobExecutionOutcome.RetryRequested =>
                 await TransitionAsync(
                     queue.FailAsync(job, execution.RetryAt!.Value, cancellationToken),
-                    JobProcessingOutcome.RetryScheduled),
+                    job.Attempt >= job.MaxAttempts
+                        ? JobProcessingOutcome.TerminalFailure
+                        : JobProcessingOutcome.RetryScheduled),
             JobExecutionOutcome.TerminalFailure =>
                 await TransitionAsync(
                     queue.FailAsync(job, retryAt: null, cancellationToken),

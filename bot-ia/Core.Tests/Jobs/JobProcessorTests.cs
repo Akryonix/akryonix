@@ -63,6 +63,34 @@ public class JobProcessorTests
     }
 
     [Fact]
+    public async Task ProcessNextAsync_RetryRequestedWithExhaustedAttempts_ReturnsTerminalFailure()
+    {
+        var retryAt = T0.AddMinutes(17);
+        var job = CreateJob(JobType.ProcessWebhookEvent, attempt: 3, maxAttempts: 3);
+        var queue = new FakeJobQueue(job);
+        var handler = new FakeJobHandler(job.Type, JobExecutionResult.Retry(retryAt));
+        var processor = CreateProcessor(queue, handler);
+
+        var outcome = await processor.ProcessNextAsync();
+
+        Assert.Equal(JobProcessingOutcome.TerminalFailure, outcome);
+        Assert.Equal(retryAt, Assert.Single(queue.FailedJobs).RetryAt);
+    }
+
+    [Fact]
+    public async Task ProcessNextAsync_RetryRequestedWithExhaustedAttemptsAndLostClaim_ReturnsLostClaim()
+    {
+        var job = CreateJob(JobType.ProcessWebhookEvent, attempt: 3, maxAttempts: 3);
+        var queue = new FakeJobQueue(job) { TransitionResult = false };
+        var handler = new FakeJobHandler(job.Type, JobExecutionResult.Retry(T0.AddMinutes(17)));
+        var processor = CreateProcessor(queue, handler);
+
+        var outcome = await processor.ProcessNextAsync();
+
+        Assert.Equal(JobProcessingOutcome.LostClaim, outcome);
+    }
+
+    [Fact]
     public async Task ProcessNextAsync_TerminalFailure_FailsWithoutRetryTimestamp()
     {
         var job = CreateJob(JobType.ProcessKnowledgeDocument);
@@ -181,8 +209,8 @@ public class JobProcessorTests
             .Select(type => new FakeJobHandler(type, JobExecutionResult.Completed()))
             .ToArray();
 
-    private static ClaimedJob CreateJob(JobType type) =>
-        ClaimedJob.Create(Guid.NewGuid(), Guid.NewGuid(), type, "{}", 1, 3, T0);
+    private static ClaimedJob CreateJob(JobType type, int attempt = 1, int maxAttempts = 3) =>
+        ClaimedJob.Create(Guid.NewGuid(), Guid.NewGuid(), type, "{}", attempt, maxAttempts, T0);
 
     private sealed class FakeJobHandler : IJobHandler
     {
