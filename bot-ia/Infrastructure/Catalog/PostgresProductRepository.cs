@@ -12,7 +12,7 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
     IProductCatalogReader
 {
     private const string SelectAll = """
-        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
                attributes::text, is_active, created_at, updated_at
         FROM products
         WHERE tenant_id = @tenant_id
@@ -20,14 +20,14 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
         """;
 
     private const string SelectById = """
-        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
                attributes::text, is_active, created_at, updated_at
         FROM products
         WHERE tenant_id = @tenant_id AND id = @id
         """;
 
     private const string SelectActive = """
-        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+        SELECT id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
                attributes::text, is_active, created_at, updated_at
         FROM products
         WHERE tenant_id = @tenant_id AND is_active
@@ -36,12 +36,12 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
 
     private const string Insert = """
         INSERT INTO products (
-            id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+            id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
             attributes, is_active)
         VALUES (
-            @id, @tenant_id, @sku, @name, @description, @price_cents, @currency, @stock_quantity,
+            @id, @tenant_id, @sku, @name, @description, @price_cents, @currency, @stock_quantity, @item_type,
             @attributes, @is_active)
-        RETURNING id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+        RETURNING id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
                   attributes::text, is_active, created_at, updated_at
         """;
 
@@ -53,10 +53,11 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
             price_cents = @price_cents,
             currency = @currency,
             stock_quantity = @stock_quantity,
+            item_type = @item_type,
             attributes = @attributes,
             is_active = @is_active
         WHERE tenant_id = @tenant_id AND id = @id
-        RETURNING id, tenant_id, sku, name, description, price_cents, currency, stock_quantity,
+        RETURNING id, tenant_id, sku, name, description, price_cents, currency, stock_quantity, item_type,
                   attributes::text, is_active, created_at, updated_at
         """;
 
@@ -167,6 +168,7 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
         command.Parameters.AddWithValue("price_cents", product.PriceCents);
         command.Parameters.AddWithValue("currency", product.Currency);
         command.Parameters.AddWithValue("stock_quantity", product.StockQuantity);
+        command.Parameters.AddWithValue("item_type", product.ItemType);
         command.Parameters.AddWithValue("attributes", NpgsqlDbType.Jsonb, product.AttributesJson);
         command.Parameters.AddWithValue("is_active", product.IsActive);
     }
@@ -181,10 +183,11 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
         PriceCents = reader.GetInt32(5),
         Currency = reader.GetString(6),
         StockQuantity = reader.GetInt32(7),
-        AttributesJson = reader.GetString(8),
-        IsActive = reader.GetBoolean(9),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(10),
-        UpdatedAt = reader.GetFieldValue<DateTimeOffset>(11),
+        ItemType = reader.GetString(8),
+        AttributesJson = reader.GetString(9),
+        IsActive = reader.GetBoolean(10),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(11),
+        UpdatedAt = reader.GetFieldValue<DateTimeOffset>(12),
     };
 
     private sealed class ProductNotFoundException : Exception;

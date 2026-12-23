@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Akryonix.BotIa.Core.Catalog;
 
@@ -30,6 +31,8 @@ public sealed class Product
 
     public int StockQuantity { get; init; }
 
+    public required string ItemType { get; init; }
+
     public required string AttributesJson { get; init; }
 
     public bool IsActive { get; init; }
@@ -49,7 +52,8 @@ public sealed class Product
         string currency,
         int stockQuantity,
         string attributesJson,
-        bool isActive)
+        bool isActive,
+        string? itemType = null)
     {
         if (id == Guid.Empty)
         {
@@ -102,7 +106,7 @@ public sealed class Product
                 $"La moneda no puede superar {MaxCurrencyLength} caracteres.");
         }
 
-        ValidateAttributes(attributesJson);
+        var (normalizedItemType, normalizedAttributes) = NormalizeClassification(itemType, attributesJson);
 
         return new Product
         {
@@ -113,25 +117,55 @@ public sealed class Product
             Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
             PriceCents = priceCents,
             Currency = normalizedCurrency,
-            StockQuantity = stockQuantity,
-            AttributesJson = attributesJson,
+            StockQuantity = normalizedItemType == ProductItemTypes.Service ? 0 : stockQuantity,
+            ItemType = normalizedItemType,
+            AttributesJson = normalizedAttributes,
             IsActive = isActive,
         };
     }
 
-    private static void ValidateAttributes(string json)
+    private static (string ItemType, string AttributesJson) NormalizeClassification(
+        string? explicitItemType,
+        string json)
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            var attributes = JsonNode.Parse(json) as JsonObject;
+            if (attributes is null)
             {
                 throw new ProductValidationException("Los atributos deben ser un objeto JSON.");
             }
+
+            string? legacyItemType = null;
+            if (attributes.TryGetPropertyValue("item_type", out var legacyNode))
+            {
+                if (legacyNode is not JsonValue legacyValue ||
+                    !legacyValue.TryGetValue<string>(out legacyItemType) ||
+                    !ProductItemTypes.IsValid(legacyItemType))
+                {
+                    throw new ProductValidationException("El attributes.item_type no es válido.");
+                }
+            }
+
+            if (explicitItemType is not null && !ProductItemTypes.IsValid(explicitItemType))
+            {
+                throw new ProductValidationException("El item_type no es válido.");
+            }
+
+            if (explicitItemType is not null && legacyItemType is not null &&
+                !string.Equals(explicitItemType, legacyItemType, StringComparison.Ordinal))
+            {
+                throw new ProductValidationException("El item_type contradice attributes.item_type.");
+            }
+
+            var canonicalItemType = explicitItemType ?? legacyItemType ?? ProductItemTypes.Product;
+            attributes["item_type"] = canonicalItemType;
+            return (canonicalItemType, attributes.ToJsonString());
         }
         catch (JsonException exception)
         {
             throw new ProductValidationException($"Los atributos no son JSON válido: {exception.Message}");
         }
     }
+
 }

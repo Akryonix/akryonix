@@ -23,7 +23,8 @@ public class ValidationApiTests(CustomWebApplicationFactory factory) : IClassFix
         string? sku = null,
         int priceCents = 100,
         int stockQuantity = 1,
-        object? attributes = null) => new
+        object? attributes = null,
+        string? itemType = null) => new
     {
         Sku = sku,
         Name = "Producto de prueba",
@@ -33,6 +34,7 @@ public class ValidationApiTests(CustomWebApplicationFactory factory) : IClassFix
         StockQuantity = stockQuantity,
         Attributes = attributes ?? new { },
         IsActive = false,
+        ItemType = itemType,
     };
 
     [Fact]
@@ -67,6 +69,34 @@ public class ValidationApiTests(CustomWebApplicationFactory factory) : IClassFix
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("atributos", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("Service")]
+    public async Task CreateProduct_InvalidItemType_ReturnsBadRequest(string itemType)
+    {
+        using var client = factory.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync(
+            ProductsUrl, ProductRequest(itemType: itemType), JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("item_type", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task CreateProduct_ConflictingExplicitAndLegacyItemType_ReturnsBadRequest()
+    {
+        using var client = factory.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync(
+            ProductsUrl,
+            ProductRequest(attributes: new { item_type = "service" }, itemType: "product"),
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("contradice", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

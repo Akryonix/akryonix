@@ -22,6 +22,30 @@ public class ProductTests
         Assert.Equal("SKU-1", product.Sku);
         Assert.Equal("Pan", product.Name);
         Assert.Equal("USD", product.Currency);
+        Assert.Equal(ProductItemTypes.Product, product.ItemType);
+    }
+
+    [Fact]
+    public void Create_LegacyService_NormalizesStockAndPreservesClassification()
+    {
+        var service = Product.Create(
+            Guid.NewGuid(), Guid.NewGuid(), null, "Consulta", null, 2500, "USD", 999,
+            """{"duration":"30 min","item_type":"service"}""", true);
+
+        Assert.Equal(ProductItemTypes.Service, service.ItemType);
+        Assert.Equal(0, service.StockQuantity);
+        Assert.Contains("\"item_type\":\"service\"", service.AttributesJson, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("invalid", "{}")]
+    [InlineData("product", "{\"item_type\":\"service\"}")]
+    [InlineData(null, "{\"item_type\":42}")]
+    public void Create_InvalidOrConflictingClassification_Throws(string? itemType, string attributes)
+    {
+        Assert.Throws<ProductValidationException>(() => Product.Create(
+            Guid.NewGuid(), Guid.NewGuid(), null, "Elemento", null, 100, "USD", 1,
+            attributes, true, itemType));
     }
 
     [Theory]
