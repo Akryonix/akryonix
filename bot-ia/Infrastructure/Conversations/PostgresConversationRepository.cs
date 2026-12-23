@@ -58,6 +58,12 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         WHERE tenant_id = @tenant_id AND id = @id
         """;
 
+    private const string UpdateOutboundActivity = """
+        UPDATE conversations
+        SET last_message_at = GREATEST(COALESCE(last_message_at, @sent_at), @sent_at)
+        WHERE tenant_id = @tenant_id AND id = @id
+        """;
+
     public async Task<Conversation?> GetLatestAsync(
         Guid tenantId,
         Guid channelId,
@@ -189,6 +195,34 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         {
             throw new InvalidOperationException(
                 $"No existe la conversación {conversation.Id} del tenant {conversation.TenantId}.");
+        }
+    }
+
+    /// <summary>
+    /// Avanza <c>last_message_at</c> de forma monotónica sin alterar el estado ni el asesor asignado
+    /// de la conversación.
+    /// </summary>
+    public static async Task RecordOutboundActivityAsync(
+        TenantTransaction scope,
+        Guid tenantId,
+        Guid conversationId,
+        DateTimeOffset sentAt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        await using var command = scope.CreateCommand(UpdateOutboundActivity);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", conversationId);
+        command.Parameters.Add(new NpgsqlParameter("sent_at", NpgsqlDbType.TimestampTz)
+        {
+            Value = sentAt.ToUniversalTime(),
+        });
+
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            throw new InvalidOperationException(
+                $"No existe la conversación {conversationId} del tenant {tenantId}.");
         }
     }
 
