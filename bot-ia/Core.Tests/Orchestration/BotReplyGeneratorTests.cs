@@ -44,6 +44,23 @@ public class BotReplyGeneratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_ServiceInCatalog_ShowsPriceWithoutFictitiousStock()
+    {
+        var catalog = new FakeProductCatalogReader();
+        catalog.Products.Add(Product.Create(
+            Guid.NewGuid(), TenantId, null, "Consulta nutricional", null, 3500, "USD", 999,
+            """{"item_type":"service"}""", true));
+        var llm = new FakeLlmProvider();
+        var generator = new BotReplyGenerator(catalog, llm);
+
+        await generator.GenerateAsync(Bot(catalogEnabled: true), "Quiero una consulta", CancellationToken.None);
+
+        var prompt = Assert.Single(llm.Requests).SystemPrompt;
+        Assert.Contains("Consulta nutricional | precio: USD 35.00 | tipo: servicio", prompt);
+        Assert.DoesNotContain("Consulta nutricional | precio: USD 35.00 | stock:", prompt);
+    }
+
+    [Fact]
     public async Task GenerateAsync_WithHistory_PassesItToTheLlm()
     {
         var llm = new FakeLlmProvider();

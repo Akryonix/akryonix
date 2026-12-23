@@ -276,6 +276,98 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
         Assert.Contains("200 caracteres", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task CreateAndConvertLegacyService_NormalizesInventoryAndPreservesTenantIsolation()
+    {
+        using var client = factory.CreateAuthenticatedClient();
+        var productId = Guid.Empty;
+        var sku = $"SERVICE-{Guid.NewGuid():N}";
+
+        try
+        {
+            var legacyService = new
+            {
+                Sku = sku,
+                Name = "Consulta inicial",
+                Description = "Servicio sin inventario.",
+                PriceCents = 2500,
+                Currency = "USD",
+                StockQuantity = 999,
+                Attributes = new { item_type = "service", duration = "30 min" },
+                IsActive = true,
+            };
+            var create = await client.PostAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/products", legacyService, JsonOptions);
+
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            using (var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync()))
+            {
+                productId = created.RootElement.GetProperty("id").GetGuid();
+                Assert.Equal("service", created.RootElement.GetProperty("item_type").GetString());
+                Assert.Equal(0, created.RootElement.GetProperty("stock_quantity").GetInt32());
+                Assert.Equal(
+                    "service",
+                    created.RootElement.GetProperty("attributes").GetProperty("item_type").GetString());
+            }
+
+            var otherTenant = await client.GetAsync($"/api/tenants/{OtherTenantId}/products");
+            Assert.Equal(HttpStatusCode.OK, otherTenant.StatusCode);
+            Assert.DoesNotContain(productId.ToString(), await otherTenant.Content.ReadAsStringAsync());
+
+            var crossTenantUpdate = await client.PutAsJsonAsync(
+                $"/api/tenants/{OtherTenantId}/products/{productId}", legacyService, JsonOptions);
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantUpdate.StatusCode);
+
+            var physicalProduct = new
+            {
+                Sku = sku,
+                Name = "Kit físico",
+                Description = "Conversión a producto.",
+                PriceCents = 3000,
+                Currency = "USD",
+                StockQuantity = 8,
+                ItemType = "product",
+                Attributes = new { item_type = "product", size = "medium" },
+                IsActive = true,
+            };
+            var toProduct = await client.PutAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/products/{productId}", physicalProduct, JsonOptions);
+
+            Assert.Equal(HttpStatusCode.OK, toProduct.StatusCode);
+            using (var converted = JsonDocument.Parse(await toProduct.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("product", converted.RootElement.GetProperty("item_type").GetString());
+                Assert.Equal(8, converted.RootElement.GetProperty("stock_quantity").GetInt32());
+            }
+
+            var fullFrontendServiceUpdate = new
+            {
+                Sku = sku,
+                Name = "Consulta final",
+                Description = "Conversión a servicio.",
+                PriceCents = 3500,
+                Currency = "USD",
+                StockQuantity = 999,
+                Attributes = new { item_type = "service", duration = "45 min" },
+                IsActive = true,
+            };
+            var toService = await client.PutAsJsonAsync(
+                $"/api/tenants/{SandboxTenantId}/products/{productId}", fullFrontendServiceUpdate, JsonOptions);
+
+            Assert.Equal(HttpStatusCode.OK, toService.StatusCode);
+            using var service = JsonDocument.Parse(await toService.Content.ReadAsStringAsync());
+            Assert.Equal("service", service.RootElement.GetProperty("item_type").GetString());
+            Assert.Equal(0, service.RootElement.GetProperty("stock_quantity").GetInt32());
+        }
+        finally
+        {
+            if (productId != Guid.Empty)
+            {
+                await factory.DeleteProductAsync(SandboxTenantId, productId);
+            }
+        }
+    }
+
     private static object ValidBotRequest(Guid? channelId, bool isActive) => new
     {
         ChannelId = channelId,

@@ -88,7 +88,8 @@ public static class ProductEndpoints
             request.Currency,
             request.StockQuantity,
             AttributesJson(request.Attributes),
-            request.IsActive);
+            request.IsActive,
+            request.ItemType);
 
     private static string AttributesJson(JsonElement attributes) =>
         attributes.ValueKind == JsonValueKind.Undefined ? "{}" : attributes.GetRawText();

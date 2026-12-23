@@ -11,4 +11,5 @@ public sealed record ProductWriteRequest(
     string Currency,
     int StockQuantity,
     JsonElement Attributes,
-    bool IsActive);
+    bool IsActive,
+    string? ItemType);

@@ -14,6 +14,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/005_telegram_inbound_processing.sql`](migrations/005_telegram_inbound_processing.sql) — tabla `telegram_inbound_processing`: estado durable del procesamiento de cada mensaje entrante de Telegram (clave única `tenant, canal, chat, mensaje`), con `UNIQUE (tenant_id, id)` adicionales en `messages` y `webhook_events` para las FK compuestas. No modifica restricciones existentes; los ids externos de Telegram en `messages` usan el prefijo `tg:<channel_id>:<chat_id>:<message_id>`, de modo que el índice único por tenant no colisiona entre canales ni con ids de WhatsApp.
   * [`database/migrations/006_telegram_outbound_deliveries.sql`](migrations/006_telegram_outbound_deliveries.sql) — tabla `telegram_outbound_deliveries`: estado durable de entrega de respuestas salientes de Telegram (`pending`, `sending`, `sent`, `failed`, `uncertain`, `suppressed`), con clave única `(tenant_id, outbound_message_id)`, RLS, `UNIQUE (tenant_id, id)` adicional en `telegram_inbound_processing` y FK compuestas por tenant.
   * [`database/migrations/007_restricted_job_claim.sql`](migrations/007_restricted_job_claim.sql) — función `claim_next_job_restricted(producto, tipos, tenants)` (`SECURITY DEFINER`, `search_path` fijo, `EXECUTE` solo para `akryonix_app`): reclama con `FOR UPDATE SKIP LOCKED` únicamente jobs de los tipos y tenants piloto indicados (solo `process_webhook_event`, `process_inbound_message` y `send_outbound_message`). No modifica `claim_next_job`.
+  * [`database/migrations/008_user_and_catalog_alignment.sql`](migrations/008_user_and_catalog_alignment.sql) — añade `users.phone`/`country` opcionales y la clasificación canónica `products.item_type` (`product`/`service`); conserva el stock físico, normaliza el stock de servicios a cero y mantiene `attributes.item_type` por compatibilidad.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -26,6 +27,7 @@ psql "$DATABASE_URL" -f database/migrations/004_telegram_update_id.sql
 psql "$DATABASE_URL" -f database/migrations/005_telegram_inbound_processing.sql
 psql "$DATABASE_URL" -f database/migrations/006_telegram_outbound_deliveries.sql
 psql "$DATABASE_URL" -f database/migrations/007_restricted_job_claim.sql
+psql "$DATABASE_URL" -f database/migrations/008_user_and_catalog_alignment.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
@@ -106,6 +108,7 @@ Akryonix utiliza un modelo de **Base de Datos Compartida + Esquema Compartido (P
 
 * **Autenticación Email + OAuth (Google / Facebook):** *(esquema y funciones creados; integración de aplicación pendiente)*
   * `users.email` es único a nivel global **sin distinguir mayúsculas** (índice único `uq_users_email_lower` sobre `LOWER(email)`) y `users.password_hash` es *nullable* para permitir registro/login sin contraseña vía OAuth.
+  * `users.phone` y `users.country` son opcionales; no participan en autenticación ni tienen restricciones de unicidad.
   * `user_identities` almacena los proveedores vinculados (`'google'`, `'facebook'`) con restricción `UNIQUE (provider, provider_user_id)` y `UNIQUE (user_id, provider)`, permitiendo que un mismo usuario vincule ambos botones sin duplicar cuentas.
   * `user_sessions` guarda el hash del *refresh token* de cada sesión del dashboard (con `revoked_at` para cerrar sesiones).
   * `auth_tokens` guarda el hash de los tokens de verificación de email y recuperación de contraseña (de un solo uso: `used_at`).
@@ -165,6 +168,7 @@ Akryonix utiliza un modelo de **Base de Datos Compartida + Esquema Compartido (P
 * **Auditoría (`audit_logs`):** *(tabla inmutable creada; integración en aplicación no implementada)* Está diseñada para registrar quién cambió el prompt, conectó un canal o borró información. La aplicación solo puede insertar y leer.
 * **Dimensión de Embeddings (`pgvector`):** `knowledge_items.embedding` está definido como `vector(1536)`. Si se utiliza Gemini (`gemini-embedding-001`), configurar explícitamente `outputDimensionality = 1536` al generar embeddings (o ajustar la columna a `vector(768)` si se opta por 768 dimensiones).
 * **Búsqueda vectorial con RLS:** El filtro de RLS se aplica después del escaneo HNSW, así que un tenant pequeño podría recibir 0 resultados. `002` configura `hnsw.iterative_scan = relaxed_order` a nivel de base de datos (requiere `pgvector` 0.8+). Si no se pudo aplicar (aparece un `WARNING` al migrar), el backend debe ejecutar `SET LOCAL hnsw.iterative_scan = relaxed_order` en la transacción de búsqueda.
+* **Catálogo de productos y servicios:** `products.item_type` es la clasificación canónica (`product` o `service`). Los productos físicos conservan `stock_quantity >= 0`; los servicios siempre guardan `stock_quantity = 0` y no representan inventario. `attributes.item_type` se conserva como representación compatible para clientes existentes.
 * **Triggers `updated_at`:** La función `set_updated_at()` actualiza automáticamente `updated_at` en cada `UPDATE` de las tablas operativas y de catálogo (excepto `messages` y `audit_logs`, que no se editan).
 
 ### Estado de implementación (estructura SQL vs. comportamiento en aplicación)

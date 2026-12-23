@@ -241,7 +241,7 @@ public sealed class BotReplyGenerator(
         var context = new StringBuilder(systemPrompt)
             .AppendLine()
             .AppendLine()
-            .AppendLine("Catalogo activo del negocio (precios y stock actuales):");
+            .AppendLine("Catalogo activo del negocio (precios y disponibilidad actuales):");
 
         foreach (var product in products)
         {
@@ -250,9 +250,17 @@ public sealed class BotReplyGenerator(
                 .Append(" | precio: ")
                 .Append(product.Currency)
                 .Append(' ')
-                .Append(FormatCents(product.PriceCents))
-                .Append(" | stock: ")
-                .AppendLine(product.StockQuantity.ToString());
+                .Append(FormatCents(product.PriceCents));
+
+            if (product.ItemType == ProductItemTypes.Service)
+            {
+                context.AppendLine(" | tipo: servicio");
+            }
+            else
+            {
+                context.Append(" | stock: ")
+                    .AppendLine(product.StockQuantity.ToString());
+            }
         }
 
         return context.ToString().TrimEnd();
