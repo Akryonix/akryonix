@@ -257,6 +257,17 @@ public class JobProcessorTests
 
     private sealed class FakeJobQueue(params ClaimedJob[] jobs) : IJobQueue
     {
+        public Task<ClaimedJob?> ClaimNextAsync(JobClaimFilter filter, CancellationToken cancellationToken) =>
+            ClaimNextAsync(cancellationToken);
+
+        public Task<int> RecoverStaleJobsAsync(
+            Guid tenantId,
+            IReadOnlyCollection<JobType> types,
+            DateTimeOffset staleBefore,
+            DateTimeOffset retryAt,
+            CancellationToken cancellationToken) =>
+            RecoverStaleJobsAsync(tenantId, staleBefore, retryAt, cancellationToken);
+
         private readonly Queue<ClaimedJob> jobs = new(jobs);
 
         public int ClaimCount { get; private set; }

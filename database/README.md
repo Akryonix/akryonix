@@ -13,6 +13,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/004_telegram_update_id.sql`](migrations/004_telegram_update_id.sql) — idempotencia durable de updates de Telegram por tenant, canal y `update_id`.
   * [`database/migrations/005_telegram_inbound_processing.sql`](migrations/005_telegram_inbound_processing.sql) — tabla `telegram_inbound_processing`: estado durable del procesamiento de cada mensaje entrante de Telegram (clave única `tenant, canal, chat, mensaje`), con `UNIQUE (tenant_id, id)` adicionales en `messages` y `webhook_events` para las FK compuestas. No modifica restricciones existentes; los ids externos de Telegram en `messages` usan el prefijo `tg:<channel_id>:<chat_id>:<message_id>`, de modo que el índice único por tenant no colisiona entre canales ni con ids de WhatsApp.
   * [`database/migrations/006_telegram_outbound_deliveries.sql`](migrations/006_telegram_outbound_deliveries.sql) — tabla `telegram_outbound_deliveries`: estado durable de entrega de respuestas salientes de Telegram (`pending`, `sending`, `sent`, `failed`, `uncertain`, `suppressed`), con clave única `(tenant_id, outbound_message_id)`, RLS, `UNIQUE (tenant_id, id)` adicional en `telegram_inbound_processing` y FK compuestas por tenant.
+  * [`database/migrations/007_restricted_job_claim.sql`](migrations/007_restricted_job_claim.sql) — función `claim_next_job_restricted(producto, tipos, tenants)` (`SECURITY DEFINER`, `search_path` fijo, `EXECUTE` solo para `akryonix_app`): reclama con `FOR UPDATE SKIP LOCKED` únicamente jobs de los tipos y tenants piloto indicados (solo `process_webhook_event`, `process_inbound_message` y `send_outbound_message`). No modifica `claim_next_job`.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -24,6 +25,7 @@ psql "$DATABASE_URL" -f database/migrations/003_telegram_channel.sql
 psql "$DATABASE_URL" -f database/migrations/004_telegram_update_id.sql
 psql "$DATABASE_URL" -f database/migrations/005_telegram_inbound_processing.sql
 psql "$DATABASE_URL" -f database/migrations/006_telegram_outbound_deliveries.sql
+psql "$DATABASE_URL" -f database/migrations/007_restricted_job_claim.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 

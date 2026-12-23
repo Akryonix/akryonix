@@ -2,6 +2,7 @@ using System.Text.Json;
 using Akryonix.BotIa.Api.Auth;
 using Akryonix.BotIa.Api.Endpoints;
 using Akryonix.BotIa.Api.Webhooks;
+using Akryonix.BotIa.Api.Workers;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
@@ -62,6 +63,9 @@ builder.Services.AddHttpClient<ILlmProvider, GeminiLlmProvider>(client =>
 builder.Services.AddSingleton<TelegramWebhookAuthenticator>();
 builder.Services.AddSingleton<ITelegramWebhookIngestor>(serviceProvider =>
     new PostgresTelegramWebhookIngestor(serviceProvider.GetRequiredService<NpgsqlDataSource>(), TimeProvider.System));
+
+// Worker de Telegram: deshabilitado por defecto (Telegram:Worker:Enabled); no activa webhooks.
+builder.Services.AddTelegramWorker();
 
 var app = builder.Build();
 

@@ -29,6 +29,12 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
         FROM claim_next_job(@product_code)
         """;
 
+    // Reclamación restringida: el filtro por producto, tipo y tenant ocurre en PostgreSQL antes de reclamar.
+    private const string ClaimRestricted = """
+        SELECT id, tenant_id, job_type, payload::text AS payload, attempts, max_attempts, locked_at
+        FROM claim_next_job_restricted(@product_code, @job_types, @tenant_ids)
+        """;
+
     // La reclamación se identifica por intento y locked_at: un claim viejo no completa un job reclamado de nuevo.
     private const string Complete = """
         UPDATE jobs
@@ -75,6 +81,20 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
           AND locked_at < @stale_before
         """;
 
+    // Igual que RecoverStale pero limitado a tipos de job explícitos.
+    private const string RecoverStaleByType = """
+        UPDATE jobs
+        SET status = CASE WHEN attempts < max_attempts THEN 'pending' ELSE 'failed' END,
+            available_at = CASE WHEN attempts < max_attempts THEN @retry_at ELSE available_at END,
+            locked_at = NULL,
+            last_error = @reason
+        WHERE tenant_id = @tenant_id
+          AND product_code = @product_code
+          AND job_type = ANY (@job_types)
+          AND status = 'processing'
+          AND locked_at < @stale_before
+        """;
+
     public async Task<Guid> EnqueueAsync(NewJob job, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -105,15 +125,36 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
             ?? throw new InvalidOperationException("La base no devolvió el id del job encolado."));
     }
 
-    public async Task<ClaimedJob?> ClaimNextAsync(CancellationToken cancellationToken)
+    public Task<ClaimedJob?> ClaimNextAsync(CancellationToken cancellationToken) =>
+        ClaimAsync(Claim, filter: null, cancellationToken);
+
+    public Task<ClaimedJob?> ClaimNextAsync(JobClaimFilter filter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return ClaimAsync(ClaimRestricted, filter, cancellationToken);
+    }
+
+    private async Task<ClaimedJob?> ClaimAsync(string sql, JobClaimFilter? filter, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         ClaimedJob? claimed = null;
-        await using (var command = new NpgsqlCommand(Claim, connection, transaction))
+        await using (var command = new NpgsqlCommand(sql, connection, transaction))
         {
             command.Parameters.AddWithValue("product_code", ProductCode);
+            if (filter is not null)
+            {
+                command.Parameters.Add(new NpgsqlParameter("job_types", NpgsqlDbType.Array | NpgsqlDbType.Text)
+                {
+                    Value = filter.Types.Select(JobTypeMapper.ToDatabase).ToArray(),
+                });
+                command.Parameters.Add(new NpgsqlParameter("tenant_ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+                {
+                    Value = filter.TenantIds.ToArray(),
+                });
+            }
+
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
@@ -182,6 +223,36 @@ public sealed class PostgresJobQueue(NpgsqlDataSource dataSource) : IJobQueue
         await using var command = scope.CreateCommand(RecoverStale);
         command.Parameters.AddWithValue("tenant_id", tenantId);
         command.Parameters.AddWithValue("product_code", ProductCode);
+        command.Parameters.AddWithValue("stale_before", staleBefore.ToUniversalTime());
+        command.Parameters.AddWithValue("retry_at", retryAt.ToUniversalTime());
+        command.Parameters.AddWithValue("reason", StaleRecoveryReason);
+
+        var recovered = await command.ExecuteNonQueryAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+        return recovered;
+    }
+
+    public async Task<int> RecoverStaleJobsAsync(
+        Guid tenantId,
+        IReadOnlyCollection<JobType> types,
+        DateTimeOffset staleBefore,
+        DateTimeOffset retryAt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        if (types.Count == 0)
+        {
+            throw new ArgumentException("Se requiere al menos un tipo de job.", nameof(types));
+        }
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        await using var command = scope.CreateCommand(RecoverStaleByType);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("product_code", ProductCode);
+        command.Parameters.Add(new NpgsqlParameter("job_types", NpgsqlDbType.Array | NpgsqlDbType.Text)
+        {
+            Value = types.Select(JobTypeMapper.ToDatabase).ToArray(),
+        });
         command.Parameters.AddWithValue("stale_before", staleBefore.ToUniversalTime());
         command.Parameters.AddWithValue("retry_at", retryAt.ToUniversalTime());
         command.Parameters.AddWithValue("reason", StaleRecoveryReason);

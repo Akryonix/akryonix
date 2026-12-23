@@ -103,3 +103,39 @@ El documento generado está disponible sin API key en:
 ```
 
 El panel puede usar ese documento para generar su cliente tipado.
+
+## Worker de Telegram
+
+Procesa de forma **secuencial** los jobs `process_webhook_event`, `process_inbound_message` y
+`send_outbound_message` (webhook → mensaje entrante → IA → entrega por Telegram). Está **deshabilitado por
+defecto** (`Telegram:Worker:Enabled=false`), no activa webhooks de Telegram y solo reclama jobs de los
+**tenants piloto** configurados; nunca reclama `process_knowledge_document` ni otros productos. Requiere la
+migración `007_restricted_job_claim.sql`.
+
+Si se habilita con una configuración inválida (valores ausentes, duplicados, ambiguos o fuera de rango), el
+host no arranca. Las credenciales se cargan solo desde user-secrets o variables de entorno:
+
+```powershell
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:Enabled" "true"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:PilotTenants:0" "<tenantId>"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:Credentials:0:TenantId" "<tenantId>"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:Credentials:0:ChannelId" "<channelId>"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:Credentials:0:ExternalAccountId" "<externalAccountId>"
+dotnet user-secrets set --project bot-ia/Api "Telegram:Worker:Credentials:0:BotToken" "<token de BotFather>"
+dotnet user-secrets set --project bot-ia/Api "Gemini:ApiKey" "<api key>"
+```
+
+| Clave (`Telegram:Worker:`) | Por defecto | Rango |
+| :--- | :--- | :--- |
+| `PollingDelayMilliseconds` | 2000 | 50–60 000 |
+| `FailureDelayMilliseconds` (espera tras fallos de la cola) | 10 000 | 50–300 000 |
+| `RecoveryIntervalMilliseconds` | 60 000 | 50–3 600 000 |
+| `StaleThresholdSeconds` | 300 | ≥ presupuesto de IA + timeout HTTP + 120 s |
+| `TelegramHttpTimeoutSeconds` | 30 | 1–60 |
+| `Llm:FallbackModel` | (ninguno) | modelo alterno opcional |
+| `Llm:AttemptTimeoutSeconds` / `Llm:GenerationBudgetSeconds` | 15 / 25 | 1–300 / 1–600 |
+
+Cada credencial se resuelve por coincidencia exacta de tenant, canal y cuenta externa (comparación ordinal);
+no existe token global. El cliente HTTP de Telegram no sigue redirecciones, no reintenta y no registra URLs.
+La recuperación periódica solo cubre los tenants piloto y esos tres tipos de job; una entrega en `sending`
+interrumpida nunca se reenvía: pasa a `uncertain`.
