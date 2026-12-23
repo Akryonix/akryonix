@@ -26,6 +26,7 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         WHERE tenant_id = @tenant_id AND channel_id = @channel_id AND contact_id = @contact_id
         ORDER BY (status <> 'closed') DESC, created_at DESC, id DESC
         LIMIT 1
+        FOR UPDATE
         """;
 
     private const string SelectById = $"""

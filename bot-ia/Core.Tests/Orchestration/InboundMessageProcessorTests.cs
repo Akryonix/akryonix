@@ -34,7 +34,8 @@ public class InboundMessageProcessorTests
     private InboundMessageProcessor CreateProcessor(
         string? fallbackModel = null,
         LlmGenerationOptions? generationOptions = null,
-        ILlmGenerationObserver? generationObserver = null) =>
+        ILlmGenerationObserver? generationObserver = null,
+        TimeProvider? generationTimeProvider = null) =>
         new(
             _bots,
             _conversations,
@@ -46,7 +47,7 @@ public class InboundMessageProcessorTests
                 fallbackModel,
                 generationOptions,
                 generationObserver,
-                TimeProvider.System),
+                generationTimeProvider ?? TimeProvider.System),
             _clock,
             generationObserver);
 
@@ -287,8 +288,12 @@ public class InboundMessageProcessorTests
     public async Task ProcessAsync_GenerationBudgetExhausted_SendsFallbackAndRecordsActivationOnce()
     {
         AddChannelBot();
+        var timeProvider = new ManualTimeProvider();
+        var attempt = 0;
         _llm.GenerateAsyncHandler = async (_, cancellationToken) =>
         {
+            attempt++;
+            timeProvider.Advance(TimeSpan.FromMilliseconds(attempt == 1 ? 35 : 20));
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return new LlmResponse("No se alcanza", 0, 0);
         };
@@ -297,7 +302,7 @@ public class InboundMessageProcessorTests
             TimeSpan.FromMilliseconds(35),
             TimeSpan.FromMilliseconds(55));
 
-        var result = await CreateProcessor(FallbackModel, options, observer)
+        var result = await CreateProcessor(FallbackModel, options, observer, timeProvider)
             .ProcessAsync(Message(MondayInHours));
 
         Assert.Equal(2, _llm.Requests.Count);

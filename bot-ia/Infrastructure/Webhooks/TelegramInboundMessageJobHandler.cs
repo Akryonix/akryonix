@@ -63,12 +63,16 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         FOR SHARE OF e
         """;
 
-    private const string LoadProcessingByEvent = """
-        SELECT id, contact_id, conversation_id, inbound_message_id, status
-        FROM telegram_inbound_processing
-        WHERE tenant_id = @tenant_id
-          AND webhook_event_id = @event_id
-        FOR UPDATE
+    private const string LoadProcessingByMessage = """
+        SELECT p.id, p.webhook_event_id, p.contact_id, p.conversation_id,
+               p.inbound_message_id, p.status, m.content, m.external_message_id
+        FROM telegram_inbound_processing p
+        JOIN messages m ON m.tenant_id = p.tenant_id AND m.id = p.inbound_message_id
+        WHERE p.tenant_id = @tenant_id
+          AND p.channel_id = @channel_id
+          AND p.telegram_chat_id = @chat_id
+          AND p.telegram_message_id = @message_id
+        FOR UPDATE OF p
         """;
 
     private const string InsertProcessing = """
@@ -220,17 +224,6 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             return PersistResult.Finished(JobExecutionResult.TerminalFailure());
         }
 
-        var existing = await LoadProcessingAsync(scope, job.TenantId, eventId, cancellationToken);
-        if (existing is not null)
-        {
-            return PersistResult.WithState(existing with
-            {
-                ChannelId = stored.ChannelId,
-                Text = telegramMessage.Text,
-                ReceivedAt = stored.CreatedAt,
-            });
-        }
-
         // El upsert bloquea la fila del contacto hasta el commit: serializa el procesamiento del mismo
         // cliente y evita dos conversaciones abiertas simultáneas.
         var contact = await PostgresContactRepository.GetOrCreateAsync(
@@ -241,6 +234,39 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             telegramMessage.FullName,
             phone: null,
             cancellationToken);
+
+        var externalMessageId = ExternalMessageId(stored.ChannelId, telegramMessage);
+        var existing = await LoadProcessingAsync(
+            scope,
+            job.TenantId,
+            stored.ChannelId,
+            telegramMessage.ChatId,
+            telegramMessage.MessageId,
+            cancellationToken);
+        if (existing is not null)
+        {
+            if (existing.ContactId != contact.Id ||
+                existing.Text != telegramMessage.Text ||
+                existing.ExternalMessageId != externalMessageId)
+            {
+                return PersistResult.Finished(JobExecutionResult.TerminalFailure());
+            }
+
+            if (existing.WebhookEventId != eventId)
+            {
+                // El evento original conserva la propiedad de una recuperación incompleta.
+                return PersistResult.Finished(JobExecutionResult.Completed());
+            }
+
+            return PersistResult.WithState(new ProcessingState(
+                existing.Id,
+                stored.ChannelId,
+                existing.ConversationId,
+                existing.InboundMessageId,
+                existing.Completed,
+                telegramMessage.Text,
+                stored.CreatedAt));
+        }
 
         var bot = BotConfigSelector.Select(bots, job.TenantId, stored.ChannelId);
         var latest = await PostgresConversationRepository.GetLatestAsync(
@@ -265,7 +291,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             job.TenantId,
             resolved.Conversation.Id,
             telegramMessage.Text,
-            ExternalMessageId(stored.ChannelId, telegramMessage),
+            externalMessageId,
             stored.CreatedAt);
         if (!await PostgresMessageRepository.AddAsync(scope, inbound, cancellationToken))
         {
@@ -393,25 +419,30 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             : null;
     }
 
-    private static async Task<ProcessingState?> LoadProcessingAsync(
+    private static async Task<StoredProcessing?> LoadProcessingAsync(
         TenantTransaction scope,
         Guid tenantId,
-        Guid eventId,
+        Guid channelId,
+        long chatId,
+        long messageId,
         CancellationToken cancellationToken)
     {
-        await using var command = scope.CreateCommand(LoadProcessingByEvent);
+        await using var command = scope.CreateCommand(LoadProcessingByMessage);
         command.Parameters.AddWithValue("tenant_id", tenantId);
-        command.Parameters.AddWithValue("event_id", eventId);
+        command.Parameters.AddWithValue("channel_id", channelId);
+        command.Parameters.AddWithValue("chat_id", chatId);
+        command.Parameters.AddWithValue("message_id", messageId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new ProcessingState(
+            ? new StoredProcessing(
                 reader.GetGuid(0),
-                Guid.Empty,
+                reader.GetGuid(1),
                 reader.GetGuid(2),
                 reader.GetGuid(3),
-                reader.GetString(4) == "completed",
-                string.Empty,
-                default)
+                reader.GetGuid(4),
+                reader.GetString(5) == "completed",
+                reader.GetString(6),
+                reader.GetString(7))
             : null;
     }
 
@@ -512,6 +543,16 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         bool Completed,
         string Text,
         DateTimeOffset ReceivedAt);
+
+    private sealed record StoredProcessing(
+        Guid Id,
+        Guid WebhookEventId,
+        Guid ContactId,
+        Guid ConversationId,
+        Guid InboundMessageId,
+        bool Completed,
+        string Text,
+        string ExternalMessageId);
 
     private sealed record PersistResult(JobExecutionResult? Result, ProcessingState? State)
     {

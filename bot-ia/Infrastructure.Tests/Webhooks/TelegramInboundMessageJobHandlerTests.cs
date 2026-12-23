@@ -44,6 +44,7 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
 
     private readonly List<(Guid TenantId, Guid ChannelId)> channels = [];
     private readonly List<(Guid TenantId, Guid JobId)> jobs = [];
+    private readonly List<(Guid TenantId, Guid UserId)> users = [];
     private readonly ScriptedLlmProvider llm = new();
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -71,6 +72,13 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
         {
             await using var scope = await TenantTransaction.BeginAsync(database.DataSource, tenantId, CancellationToken.None);
             await Execute(scope, "DELETE FROM jobs WHERE tenant_id = @t AND id = @id", ("t", tenantId), ("id", jobId));
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        foreach (var (tenantId, userId) in users)
+        {
+            await using var scope = await TenantTransaction.BeginAsync(database.DataSource, tenantId, CancellationToken.None);
+            await Execute(scope, "DELETE FROM users WHERE tenant_id = @t AND id = @id", ("t", tenantId), ("id", userId));
             await scope.CommitAsync(CancellationToken.None);
         }
     }
@@ -129,6 +137,92 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
         Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
         Assert.Equal(1, await CountMessagesAsync(scenario, "outbound"));
         Assert.Single(await ReadOutboundJobsAsync(scenario));
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DifferentWebhookEventsForSameMessage_DoNotDuplicateProcessing()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var (_, firstJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var (_, duplicateJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var handler = CreateHandler();
+
+        await handler.ExecuteAsync(firstJob, CancellationToken.None);
+        var duplicate = await handler.ExecuteAsync(duplicateJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.Completed, duplicate.Outcome);
+        Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
+        Assert.Equal(1, await CountMessagesAsync(scenario, "outbound"));
+        Assert.Single(await ReadOutboundJobsAsync(scenario));
+        Assert.Single(await ReadProcessingAsync(scenario));
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ConcurrentDuplicateEvents_GenerateAndQueueOnce()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var (_, firstJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var (_, duplicateJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        llm.Handler = async (_, _) =>
+        {
+            await Task.Delay(100);
+            return new LlmResponse(ScriptedLlmProvider.ReplyText, 100, 20);
+        };
+
+        var results = await Task.WhenAll(
+            CreateHandler().ExecuteAsync(firstJob, CancellationToken.None),
+            CreateHandler().ExecuteAsync(duplicateJob, CancellationToken.None));
+
+        Assert.All(results, result => Assert.Equal(JobExecutionOutcome.Completed, result.Outcome));
+        Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
+        Assert.Equal(1, await CountMessagesAsync(scenario, "outbound"));
+        Assert.Single(await ReadOutboundJobsAsync(scenario));
+        Assert.Single(await ReadProcessingAsync(scenario));
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_IncompleteCanonicalRecord_RemainsRecoverableByOriginalEvent()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var (_, originalJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var (_, duplicateJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        llm.Handler = (_, _) => throw new InvalidOperationException("caída simulada");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            CreateHandler().ExecuteAsync(originalJob, CancellationToken.None));
+        var duplicate = await CreateHandler().ExecuteAsync(duplicateJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.Completed, duplicate.Outcome);
+        Assert.Equal("inbound_persisted", Assert.Single(await ReadProcessingAsync(scenario)).Status);
+        Assert.Single(llm.Requests);
+
+        llm.Handler = null;
+        var recovered = await CreateHandler().ExecuteAsync(originalJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.Completed, recovered.Outcome);
+        Assert.Equal("completed", Assert.Single(await ReadProcessingAsync(scenario)).Status);
+        Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
+        Assert.Equal(1, await CountMessagesAsync(scenario, "outbound"));
+        Assert.Equal(2, llm.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SameCanonicalIdentityWithDifferentContent_IsTerminalConflict()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var (_, originalJob) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var (_, conflictingJob) = await SeedAsync(scenario, Payload(5, 1, "Contenido distinto"));
+        var handler = CreateHandler();
+
+        await handler.ExecuteAsync(originalJob, CancellationToken.None);
+        var conflict = await handler.ExecuteAsync(conflictingJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.TerminalFailure, conflict.Outcome);
+        Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
+        Assert.Equal(1, await CountMessagesAsync(scenario, "outbound"));
         Assert.Single(llm.Requests);
     }
 
@@ -314,6 +408,69 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
 
         Assert.Equal(0, await CountMessagesAsync(scenario, "outbound"));
         Assert.Equal("conversation_closed", Assert.Single(await ReadProcessingAsync(scenario)).Outcome);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ConcurrentHumanHandoff_PreservesAdvisorAndActivity()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var now = DateTimeOffset.UtcNow;
+        var futureActivity = new DateTimeOffset(now.Ticks - (now.Ticks % 10), TimeSpan.Zero).AddDays(1);
+        var conversationId = await CreateConversationAsync(
+            scenario, chatId: 5, status: "bot", lastInboundAt: futureActivity);
+        var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+        var advisorId = await CreateUserAsync(scenario);
+
+        await using var blocker = await TenantTransaction.BeginAsync(
+            database.DataSource, scenario.TenantId, CancellationToken.None);
+        await Execute(blocker, """
+            UPDATE conversations
+            SET status = 'human', assigned_user_id = @advisor
+            WHERE tenant_id = @t AND id = @id
+            """, ("advisor", advisorId), ("t", scenario.TenantId), ("id", conversationId));
+
+        var execution = CreateHandler().ExecuteAsync(job, CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(execution.IsCompleted);
+        await blocker.CommitAsync(CancellationToken.None);
+        await execution;
+
+        var stored = await ReadConversationAsync(scenario, conversationId);
+        Assert.Equal(("human", (Guid?)advisorId), (stored.Status, stored.AssignedUserId));
+        Assert.Equal(futureActivity, stored.LastInboundAt);
+        Assert.Equal(futureActivity, stored.LastMessageAt);
+        Assert.Equal(1, await CountMessagesAsync(scenario, "inbound"));
+        Assert.Equal(0, await CountMessagesAsync(scenario, "outbound"));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ConcurrentConversationClosure_DoesNotReopenClosedConversation()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var closedConversationId = await CreateConversationAsync(
+            scenario, chatId: 5, status: "bot", lastInboundAt: MondayInHours.AddMinutes(-5));
+        var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
+
+        await using var blocker = await TenantTransaction.BeginAsync(
+            database.DataSource, scenario.TenantId, CancellationToken.None);
+        await Execute(blocker, """
+            UPDATE conversations SET status = 'closed'
+            WHERE tenant_id = @t AND id = @id
+            """, ("t", scenario.TenantId), ("id", closedConversationId));
+
+        var execution = CreateHandler().ExecuteAsync(job, CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(execution.IsCompleted);
+        await blocker.CommitAsync(CancellationToken.None);
+        await execution;
+
+        Assert.Equal("closed", (await ReadConversationAsync(scenario, closedConversationId)).Status);
+        Assert.Equal(2, await CountAsync(
+            scenario,
+            "SELECT count(*) FROM conversations WHERE tenant_id = @t AND channel_id = @c"));
+        Assert.Equal(1, await CountAsync(
+            scenario,
+            "SELECT count(*) FROM conversations WHERE tenant_id = @t AND channel_id = @c AND status = 'bot'"));
     }
 
     [Fact]
@@ -638,6 +795,19 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
         return new Scenario(tenant, channelId);
     }
 
+    private async Task<Guid> CreateUserAsync(Scenario scenario)
+    {
+        var userId = Guid.NewGuid();
+        await using var scope = await TenantTransaction.BeginAsync(database.DataSource, scenario.TenantId, CancellationToken.None);
+        await Execute(scope, """
+            INSERT INTO users (id, tenant_id, email, full_name, role)
+            VALUES (@id, @t, @email, 'Asesor de prueba', 'user')
+            """, ("id", userId), ("t", scenario.TenantId), ("email", $"asesor-{userId:N}@test.local"));
+        await scope.CommitAsync(CancellationToken.None);
+        users.Add((scenario.TenantId, userId));
+        return userId;
+    }
+
     private async Task<(Guid EventId, ClaimedJob Job)> SeedAsync(
         Scenario scenario,
         string payload,
@@ -683,13 +853,14 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
         await scope.CommitAsync(CancellationToken.None);
     }
 
-    private async Task CreateConversationAsync(
+    private async Task<Guid> CreateConversationAsync(
         Scenario scenario,
         long chatId,
         string status,
         DateTimeOffset lastInboundAt)
     {
         var contactId = Guid.NewGuid();
+        var conversationId = Guid.NewGuid();
         await using var scope = await TenantTransaction.BeginAsync(database.DataSource, scenario.TenantId, CancellationToken.None);
         await Execute(scope, """
             INSERT INTO contacts (id, tenant_id, channel_id, external_user_id)
@@ -697,11 +868,38 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
             """, ("id", contactId), ("t", scenario.TenantId), ("c", scenario.ChannelId),
             ("ext", chatId.ToString(CultureInfo.InvariantCulture)));
         await Execute(scope, """
-            INSERT INTO conversations (tenant_id, channel_id, contact_id, status, last_inbound_at, last_message_at)
-            VALUES (@t, @c, @contact, @status, @at, @at)
-            """, ("t", scenario.TenantId), ("c", scenario.ChannelId), ("contact", contactId),
+            INSERT INTO conversations (id, tenant_id, channel_id, contact_id, status, last_inbound_at, last_message_at)
+            VALUES (@id, @t, @c, @contact, @status, @at, @at)
+            """, ("id", conversationId), ("t", scenario.TenantId), ("c", scenario.ChannelId), ("contact", contactId),
             ("status", status), ("at", lastInboundAt));
         await scope.CommitAsync(CancellationToken.None);
+        return conversationId;
+    }
+
+    private sealed record StoredConversation(
+        string Status,
+        Guid? AssignedUserId,
+        DateTimeOffset? LastInboundAt,
+        DateTimeOffset? LastMessageAt);
+
+    private async Task<StoredConversation> ReadConversationAsync(Scenario scenario, Guid conversationId)
+    {
+        await using var scope = await TenantTransaction.BeginAsync(
+            database.DataSource, scenario.TenantId, CancellationToken.None);
+        await using var command = scope.CreateCommand("""
+            SELECT status, assigned_user_id, last_inbound_at, last_message_at
+            FROM conversations
+            WHERE tenant_id = @t AND id = @id
+            """);
+        command.Parameters.AddWithValue("t", scenario.TenantId);
+        command.Parameters.AddWithValue("id", conversationId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return new StoredConversation(
+            reader.GetString(0),
+            reader.IsDBNull(1) ? null : reader.GetGuid(1),
+            reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
+            reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3));
     }
 
     private async Task SetConversationStatusAsync(Scenario scenario, string status)
