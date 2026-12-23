@@ -26,6 +26,20 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         WHERE tenant_id = @tenant_id AND channel_id = @channel_id AND contact_id = @contact_id
         ORDER BY (status <> 'closed') DESC, created_at DESC, id DESC
         LIMIT 1
+        FOR UPDATE
+        """;
+
+    private const string SelectById = $"""
+        SELECT {Columns}
+        FROM conversations
+        WHERE tenant_id = @tenant_id AND id = @id
+        """;
+
+    private const string SelectByIdForUpdate = $"""
+        SELECT {Columns}
+        FROM conversations
+        WHERE tenant_id = @tenant_id AND id = @id
+        FOR UPDATE
         """;
 
     private const string Insert = $"""
@@ -51,13 +65,83 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         CancellationToken cancellationToken)
     {
         await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        var conversation = await GetLatestAsync(scope, tenantId, channelId, contactId, cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return conversation;
+    }
+
+    public async Task AddAsync(Conversation conversation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversation);
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, conversation.TenantId, cancellationToken);
+        await AddAsync(scope, conversation, cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+    }
+
+    public async Task UpdateAsync(Conversation conversation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversation);
+
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, conversation.TenantId, cancellationToken);
+        await UpdateAsync(scope, conversation, cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>Lee la conversación más reciente del contacto dentro de una transacción existente.</summary>
+    public static async Task<Conversation?> GetLatestAsync(
+        TenantTransaction scope,
+        Guid tenantId,
+        Guid channelId,
+        Guid contactId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
         await using var command = scope.CreateCommand(SelectLatest);
         command.Parameters.AddWithValue("tenant_id", tenantId);
         command.Parameters.AddWithValue("channel_id", channelId);
         command.Parameters.AddWithValue("contact_id", contactId);
 
-        Conversation? conversation = null;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
+        return await reader.ReadAsync(cancellationToken) ? Map(reader) : null;
+    }
+
+    /// <summary>
+    /// Lee una conversación por id bloqueando su fila hasta el final de la transacción
+    /// (<c>FOR UPDATE</c>), para revalidar su estado antes de persistir una respuesta.
+    /// </summary>
+    public static async Task<Conversation?> GetByIdForUpdateAsync(
+        TenantTransaction scope,
+        Guid tenantId,
+        Guid conversationId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        await using var command = scope.CreateCommand(SelectByIdForUpdate);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", conversationId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        return await reader.ReadAsync(cancellationToken) ? Map(reader) : null;
+    }
+
+    /// <summary>Lee una conversación por id sin bloquearla, en una transacción propia de solo lectura.</summary>
+    public async Task<Conversation?> GetByIdAsync(
+        Guid tenantId,
+        Guid conversationId,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = await TenantTransaction.BeginAsync(dataSource, tenantId, cancellationToken);
+        await using var command = scope.CreateCommand(SelectById);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", conversationId);
+
+        Conversation? conversation = null;
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             if (await reader.ReadAsync(cancellationToken))
@@ -71,11 +155,15 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         return conversation;
     }
 
-    public async Task AddAsync(Conversation conversation, CancellationToken cancellationToken)
+    /// <summary>Inserta la conversación dentro de una transacción existente, sin confirmarla.</summary>
+    public static async Task AddAsync(
+        TenantTransaction scope,
+        Conversation conversation,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(conversation);
 
-        await using var scope = await TenantTransaction.BeginAsync(dataSource, conversation.TenantId, cancellationToken);
         await using var command = scope.CreateCommand(Insert);
         AddParameters(command, conversation);
         command.Parameters.AddWithValue("channel_id", conversation.ChannelId);
@@ -83,26 +171,25 @@ public sealed class PostgresConversationRepository(NpgsqlDataSource dataSource) 
         command.Parameters.AddWithValue("is_test", conversation.IsTest);
 
         await command.ExecuteNonQueryAsync(cancellationToken);
-        await scope.CommitAsync(cancellationToken);
     }
 
-    public async Task UpdateAsync(Conversation conversation, CancellationToken cancellationToken)
+    /// <summary>Actualiza la conversación dentro de una transacción existente, sin confirmarla.</summary>
+    public static async Task UpdateAsync(
+        TenantTransaction scope,
+        Conversation conversation,
+        CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(conversation);
 
-        await using var scope = await TenantTransaction.BeginAsync(dataSource, conversation.TenantId, cancellationToken);
         await using var command = scope.CreateCommand(Update);
         AddParameters(command, conversation);
 
-        var rows = await command.ExecuteNonQueryAsync(cancellationToken);
-
-        if (rows == 0)
+        if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
         {
             throw new InvalidOperationException(
                 $"No existe la conversación {conversation.Id} del tenant {conversation.TenantId}.");
         }
-
-        await scope.CommitAsync(cancellationToken);
     }
 
     /// <summary>Parámetros comunes al INSERT y al UPDATE.</summary>

@@ -32,8 +32,7 @@ public sealed class InboundMessageProcessor(
     TimeProvider timeProvider,
     ILlmGenerationObserver? generationObserver = null)
 {
-    private const string LlmFailureFallbackMessage =
-        "Lo sentimos, en este momento tenemos una dificultad técnica. Por favor, inténtalo nuevamente en unos minutos.";
+    private readonly BotReplyComposer replyComposer = new(replyGenerator, generationObserver);
 
     public async Task<InboundProcessingResult> ProcessAsync(
         IncomingTextMessage message,
@@ -105,29 +104,10 @@ public sealed class InboundMessageProcessor(
 
         // 6. Responder con IA, con los mensajes anteriores de la conversación como historial.
         var history = await LoadHistoryAsync(conversation, inbound.Id, cancellationToken);
-        LlmResponse? llmResponse;
-        string replyText;
-        MessageSenderType senderType;
-
-        try
-        {
-            llmResponse = await replyGenerator.GenerateAsync(bot, message.Text, history, cancellationToken);
-            replyText = llmResponse.Text;
-            senderType = MessageSenderType.Bot;
-        }
-        catch (LlmProviderException exception)
-        {
-            Observe(new LlmGenerationEvent(
-                exception.CorrelationId ?? Guid.NewGuid().ToString("N"),
-                "predefined_response_activated",
-                null,
-                null,
-                exception.FailureCategory ?? "provider_failure",
-                0));
-            llmResponse = null;
-            replyText = LlmFailureFallbackMessage;
-            senderType = MessageSenderType.System;
-        }
+        var reply = await replyComposer.ComposeAsync(bot, message.Text, history, cancellationToken);
+        var llmResponse = reply.LlmResponse;
+        var replyText = reply.Text;
+        var senderType = reply.SenderType;
 
         conversation = await SendAndStoreAsync(
             conversation, replyText, senderType, llmResponse, cancellationToken);
@@ -138,18 +118,6 @@ public sealed class InboundMessageProcessor(
             ReplyText: replyText,
             HandoffAllowed: action == AvailabilityAction.RespondNormally,
             LlmResponse: llmResponse);
-    }
-
-    private void Observe(LlmGenerationEvent generationEvent)
-    {
-        try
-        {
-            generationObserver?.Observe(generationEvent);
-        }
-        catch (Exception)
-        {
-            // La observabilidad nunca altera el resultado para el cliente.
-        }
     }
 
     /// <summary>

@@ -55,6 +55,21 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         ArgumentNullException.ThrowIfNull(message);
 
         await using var scope = await TenantTransaction.BeginAsync(dataSource, message.TenantId, cancellationToken);
+        var inserted = await AddAsync(scope, message, cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return inserted;
+    }
+
+    /// <summary>
+    /// Inserta el mensaje dentro de una transacción existente, sin confirmarla. Devuelve <c>false</c> si
+    /// ya existía uno con el mismo id externo en el tenant.
+    /// </summary>
+    public static async Task<bool> AddAsync(TenantTransaction scope, Message message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(message);
+
         await using var command = scope.CreateCommand(Insert);
         command.Parameters.AddWithValue("id", message.Id);
         command.Parameters.AddWithValue("tenant_id", message.TenantId);
@@ -72,10 +87,7 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         // Npgsql solo escribe DateTimeOffset en timestamptz con offset 0 (UTC).
         command.Parameters.AddWithValue("created_at", message.CreatedAt.ToUniversalTime());
 
-        var rows = await command.ExecuteNonQueryAsync(cancellationToken);
-        await scope.CommitAsync(cancellationToken);
-
-        return rows == 1;
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<bool> ExistsByExternalIdAsync(

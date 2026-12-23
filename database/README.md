@@ -11,6 +11,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/002_bot_phase.sql`](migrations/002_bot_phase.sql) — roles (`akryonix_owner`, `akryonix_app`), RLS, conocimiento vectorial y autenticación.
   * [`database/migrations/003_telegram_channel.sql`](migrations/003_telegram_channel.sql) — habilitación del canal `telegram` en `channels.type`.
   * [`database/migrations/004_telegram_update_id.sql`](migrations/004_telegram_update_id.sql) — idempotencia durable de updates de Telegram por tenant, canal y `update_id`.
+  * [`database/migrations/005_telegram_inbound_processing.sql`](migrations/005_telegram_inbound_processing.sql) — tabla `telegram_inbound_processing`: estado durable del procesamiento de cada mensaje entrante de Telegram (clave única `tenant, canal, chat, mensaje`), con `UNIQUE (tenant_id, id)` adicionales en `messages` y `webhook_events` para las FK compuestas. No modifica restricciones existentes; los ids externos de Telegram en `messages` usan el prefijo `tg:<channel_id>:<chat_id>:<message_id>`, de modo que el índice único por tenant no colisiona entre canales ni con ids de WhatsApp.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -20,6 +21,7 @@ psql "$DATABASE_URL" -f database/migrations/001_initial_schema.sql
 psql "$DATABASE_URL" -f database/migrations/002_bot_phase.sql
 psql "$DATABASE_URL" -f database/migrations/003_telegram_channel.sql
 psql "$DATABASE_URL" -f database/migrations/004_telegram_update_id.sql
+psql "$DATABASE_URL" -f database/migrations/005_telegram_inbound_processing.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
