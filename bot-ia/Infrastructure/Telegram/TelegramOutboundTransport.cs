@@ -130,11 +130,11 @@ public sealed class TelegramOutboundTransport(HttpClient httpClient) : ITelegram
             return OutboundDeliveryResult.Ambiguous(OutboundDeliveryReason.AmbiguousResponse, statusCode);
         }
 
-        if (result.TryGetProperty("chat", out var chat) &&
-            chat.ValueKind == JsonValueKind.Object &&
-            chat.TryGetProperty("id", out var chatIdElement) &&
-            chatIdElement.ValueKind == JsonValueKind.Number &&
-            chatIdElement.TryGetInt64(out var returnedChatId) &&
+        if (!result.TryGetProperty("chat", out var chat) ||
+            chat.ValueKind != JsonValueKind.Object ||
+            !chat.TryGetProperty("id", out var chatIdElement) ||
+            chatIdElement.ValueKind != JsonValueKind.Number ||
+            !chatIdElement.TryGetInt64(out var returnedChatId) ||
             returnedChatId != expectedChatId)
         {
             return OutboundDeliveryResult.Ambiguous(OutboundDeliveryReason.AmbiguousResponse, statusCode);
@@ -156,12 +156,23 @@ public sealed class TelegramOutboundTransport(HttpClient httpClient) : ITelegram
             errorCode = parsedErrorCode;
         }
 
+        if (response.IsSuccessStatusCode || errorCode != statusCode)
+        {
+            return OutboundDeliveryResult.Ambiguous(OutboundDeliveryReason.AmbiguousResponse, errorCode);
+        }
+
         if (errorCode == (int)HttpStatusCode.TooManyRequests)
         {
+            var retryAfter = ReadRetryAfter(root, response);
+            if (!retryAfter.IsValid)
+            {
+                return OutboundDeliveryResult.Ambiguous(OutboundDeliveryReason.AmbiguousResponse, errorCode);
+            }
+
             return OutboundDeliveryResult.Retryable(
                 OutboundDeliveryReason.RetryableRejection,
                 errorCode,
-                ReadRetryAfter(root, response));
+                retryAfter.Value);
         }
 
         if (errorCode == (int)HttpStatusCode.Unauthorized)
@@ -177,27 +188,52 @@ public sealed class TelegramOutboundTransport(HttpClient httpClient) : ITelegram
         return OutboundDeliveryResult.Ambiguous(OutboundDeliveryReason.AmbiguousResponse, errorCode);
     }
 
-    private static TimeSpan? ReadRetryAfter(JsonElement root, HttpResponseMessage response)
+    private static RetryAfterValue ReadRetryAfter(JsonElement root, HttpResponseMessage response)
     {
+        TimeSpan? jsonDelay = null;
         if (root.TryGetProperty("parameters", out var parameters) &&
             parameters.ValueKind == JsonValueKind.Object &&
-            parameters.TryGetProperty("retry_after", out var retryAfterElement) &&
-            retryAfterElement.ValueKind == JsonValueKind.Number &&
-            retryAfterElement.TryGetInt64(out var seconds) &&
-            seconds > 0)
+            parameters.TryGetProperty("retry_after", out var retryAfterElement))
         {
-            return seconds >= OutboundDeliveryRetryPolicy.MaxProviderRetryAfter.TotalSeconds
-                ? OutboundDeliveryRetryPolicy.MaxProviderRetryAfter
-                : TimeSpan.FromSeconds(seconds);
+            if (retryAfterElement.ValueKind != JsonValueKind.Number ||
+                !retryAfterElement.TryGetInt64(out var seconds) ||
+                seconds <= 0 ||
+                seconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
+            {
+                return RetryAfterValue.Invalid;
+            }
+
+            jsonDelay = TimeSpan.FromSeconds(seconds);
         }
 
-        if (response.Headers.RetryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
+        TimeSpan? headerDelay = null;
+        if (response.Headers.Contains("Retry-After") && response.Headers.RetryAfter is not { } parsedHeader)
         {
-            return delta > OutboundDeliveryRetryPolicy.MaxProviderRetryAfter
-                ? OutboundDeliveryRetryPolicy.MaxProviderRetryAfter
-                : delta;
+            return RetryAfterValue.Invalid;
         }
 
-        return null;
+        if (response.Headers.RetryAfter is { } header)
+        {
+            if (header.Delta is not { } delta || delta <= TimeSpan.Zero)
+            {
+                return RetryAfterValue.Invalid;
+            }
+
+            headerDelay = delta;
+        }
+
+        var selectedDelay = jsonDelay;
+        if (headerDelay is { } validHeaderDelay &&
+            (selectedDelay is null || validHeaderDelay > selectedDelay.Value))
+        {
+            selectedDelay = validHeaderDelay;
+        }
+
+        return new RetryAfterValue(true, selectedDelay);
+    }
+
+    private readonly record struct RetryAfterValue(bool IsValid, TimeSpan? Value)
+    {
+        public static RetryAfterValue Invalid => new(false, null);
     }
 }

@@ -62,7 +62,7 @@ public sealed class TelegramOutboundMessageJobHandler : IJobHandler
 
     private const string LoadDeliveryForUpdate = """
         SELECT id, channel_id, contact_id, conversation_id, inbound_processing_id, telegram_chat_id,
-               status,
+               status, next_attempt_at,
                (last_job_id = @job_id AND last_job_attempt = @attempt AND last_job_locked_at = @locked_at) AS is_same_claim,
                (last_job_id = @job_id AND (last_job_attempt < @attempt OR (last_job_attempt = @attempt AND last_job_locked_at < @locked_at))) AS is_previous_claim_of_same_job
         FROM telegram_outbound_deliveries
@@ -294,6 +294,12 @@ public sealed class TelegramOutboundMessageJobHandler : IJobHandler
                         return ReserveResult.Finished(JobExecutionResult.TerminalFailure());
                     }
 
+                    if (existing.NextAttemptAt is { } nextAttemptAt && now < nextAttemptAt)
+                    {
+                        await scope.CommitAsync(cancellationToken);
+                        return ReserveResult.Finished(JobExecutionResult.Retry(nextAttemptAt));
+                    }
+
                     deliveryId = existing.Id;
                     break;
                 default:
@@ -438,16 +444,31 @@ public sealed class TelegramOutboundMessageJobHandler : IJobHandler
                 if (OutboundDeliveryRetryPolicy.ShouldRetry(result, job.Attempt, job.MaxAttempts))
                 {
                     var retryAt = OutboundDeliveryRetryPolicy.ComputeRetryAt(now, job.Attempt, result.RetryAfter);
+                    if (retryAt is null)
+                    {
+                        await MarkTerminalAsync(
+                            scope,
+                            job.TenantId,
+                            reservation.DeliveryId,
+                            "uncertain",
+                            OutboundDeliveryReason.AmbiguousResponse,
+                            result.ProviderErrorCode,
+                            now,
+                            cancellationToken);
+                        await scope.CommitAsync(cancellationToken);
+                        return JobExecutionResult.TerminalFailure();
+                    }
+
                     await MarkPendingRetryAsync(
                         scope,
                         job.TenantId,
                         reservation.DeliveryId,
                         result.ReasonCode!,
                         result.ProviderErrorCode,
-                        retryAt,
+                        retryAt.Value,
                         cancellationToken);
                     await scope.CommitAsync(cancellationToken);
-                    return JobExecutionResult.Retry(retryAt);
+                    return JobExecutionResult.Retry(retryAt.Value);
                 }
 
                 await PostgresMessageRepository.MarkOutboundFailedAsync(
@@ -617,8 +638,9 @@ public sealed class TelegramOutboundMessageJobHandler : IJobHandler
                 reader.GetGuid(4),
                 reader.GetInt64(5),
                 reader.GetString(6),
-                !reader.IsDBNull(7) && reader.GetBoolean(7),
-                !reader.IsDBNull(8) && reader.GetBoolean(8))
+                reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
+                !reader.IsDBNull(8) && reader.GetBoolean(8),
+                !reader.IsDBNull(9) && reader.GetBoolean(9))
             : null;
     }
 
@@ -784,6 +806,7 @@ public sealed class TelegramOutboundMessageJobHandler : IJobHandler
         Guid InboundProcessingId,
         long TelegramChatId,
         string Status,
+        DateTimeOffset? NextAttemptAt,
         bool IsSameClaim,
         bool IsPreviousClaimOfSameJob);
 

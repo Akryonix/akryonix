@@ -56,14 +56,23 @@ public class OutboundDeliveryTests
     }
 
     [Fact]
-    public void ComputeRetryAt_ProviderRetryAfter_IsRespectedAndBounded()
+    public void ComputeRetryAt_ProviderRetryAfter_IsRespectedWithoutTruncation()
     {
         Assert.Equal(
             T0.AddSeconds(45),
             OutboundDeliveryRetryPolicy.ComputeRetryAt(T0, attempt: 1, TimeSpan.FromSeconds(45)));
         Assert.Equal(
-            T0 + OutboundDeliveryRetryPolicy.MaxProviderRetryAfter,
+            T0.AddHours(5),
             OutboundDeliveryRetryPolicy.ComputeRetryAt(T0, attempt: 1, TimeSpan.FromHours(5)));
+    }
+
+    [Fact]
+    public void ComputeRetryAt_UnrepresentableProviderTimestamp_ReturnsNull()
+    {
+        Assert.Null(OutboundDeliveryRetryPolicy.ComputeRetryAt(
+            DateTimeOffset.MaxValue.AddMinutes(-1),
+            attempt: 1,
+            TimeSpan.FromHours(2)));
     }
 
     [Fact]

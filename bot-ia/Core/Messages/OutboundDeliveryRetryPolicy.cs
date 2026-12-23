@@ -5,7 +5,6 @@ public static class OutboundDeliveryRetryPolicy
 {
     public static readonly TimeSpan DefaultBaseDelay = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan MaxBackoffDelay = TimeSpan.FromMinutes(15);
-    public static readonly TimeSpan MaxProviderRetryAfter = TimeSpan.FromHours(1);
 
     /// <summary>
     /// Solo autoriza reintento automático cuando la no entrega fue explícitamente establecida,
@@ -24,7 +23,7 @@ public static class OutboundDeliveryRetryPolicy
     /// Calcula el instante del próximo intento respetando <paramref name="providerRetryAfter"/> válido
     /// o aplicando espera exponencial acotada.
     /// </summary>
-    public static DateTimeOffset ComputeRetryAt(
+    public static DateTimeOffset? ComputeRetryAt(
         DateTimeOffset now,
         int attempt,
         TimeSpan? providerRetryAfter)
@@ -33,8 +32,7 @@ public static class OutboundDeliveryRetryPolicy
 
         if (providerRetryAfter is { } suggested && suggested > TimeSpan.Zero)
         {
-            var bounded = suggested > MaxProviderRetryAfter ? MaxProviderRetryAfter : suggested;
-            return now + bounded;
+            return TryAdd(now, suggested);
         }
 
         var exponent = Math.Min(attempt - 1, 10);
@@ -44,6 +42,18 @@ public static class OutboundDeliveryRetryPolicy
             delay = MaxBackoffDelay;
         }
 
-        return now + delay;
+        return TryAdd(now, delay);
+    }
+
+    private static DateTimeOffset? TryAdd(DateTimeOffset now, TimeSpan delay)
+    {
+        try
+        {
+            return now + delay;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 }

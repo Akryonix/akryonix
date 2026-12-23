@@ -40,6 +40,8 @@ public class TelegramOutboundTransportTests
     [InlineData("""{"ok":true,"result":{}}""")]
     [InlineData("""{"ok":true,"result":{"message_id":-1}}""")]
     [InlineData("""{"ok":true,"result":{"message_id":"123"}}""")]
+    [InlineData("""{"ok":true,"result":{"message_id":10}}""")]
+    [InlineData("""{"ok":true,"result":{"message_id":10,"chat":{"id":"555"}}}""")]
     [InlineData("""{"ok":true,"result":{"message_id":10,"chat":{"id":999}}}""")]
     [InlineData("""{"result":{"message_id":10}}""")]
     [InlineData("""no-es-json""")]
@@ -91,6 +93,56 @@ public class TelegramOutboundTransportTests
 
         Assert.Equal(OutboundDeliveryOutcome.RetryableFailure, result.Outcome);
         Assert.Equal(TimeSpan.FromSeconds(25), result.RetryAfter);
+    }
+
+    [Fact]
+    public async Task SendTextAsync_RateLimitedWithLongAndMultipleRetryDelays_UsesLongestDelay()
+    {
+        var handler = new StubHttpHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.TooManyRequests,
+                """{"ok":false,"error_code":429,"parameters":{"retry_after":7200}}""");
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromHours(3));
+            return Task.FromResult(response);
+        });
+        using var client = new HttpClient(handler);
+        var transport = new TelegramOutboundTransport(client);
+
+        var result = await transport.SendTextAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(OutboundDeliveryOutcome.RetryableFailure, result.Outcome);
+        Assert.Equal(TimeSpan.FromHours(3), result.RetryAfter);
+    }
+
+    [Theory]
+    [InlineData("""{"ok":false,"error_code":429,"parameters":{"retry_after":9223372036854775807}}""")]
+    [InlineData("""{"ok":false,"error_code":429,"parameters":{"retry_after":"60"}}""")]
+    public async Task SendTextAsync_RateLimitedWithInvalidRetryTiming_ReturnsUncertain(string body)
+    {
+        var handler = new StubHttpHandler((_, _) => Task.FromResult(JsonResponse(HttpStatusCode.TooManyRequests, body)));
+        using var client = new HttpClient(handler);
+        var transport = new TelegramOutboundTransport(client);
+
+        var result = await transport.SendTextAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(OutboundDeliveryOutcome.Uncertain, result.Outcome);
+        Assert.Equal(OutboundDeliveryReason.AmbiguousResponse, result.ReasonCode);
+    }
+
+    [Fact]
+    public async Task SendTextAsync_ContradictoryHttpAndJsonRejection_ReturnsUncertain()
+    {
+        var handler = new StubHttpHandler((_, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.ServiceUnavailable,
+            """{"ok":false,"error_code":429,"parameters":{"retry_after":60}}""")));
+        using var client = new HttpClient(handler);
+        var transport = new TelegramOutboundTransport(client);
+
+        var result = await transport.SendTextAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(OutboundDeliveryOutcome.Uncertain, result.Outcome);
+        Assert.Equal(OutboundDeliveryReason.AmbiguousResponse, result.ReasonCode);
     }
 
     [Fact]

@@ -233,7 +233,7 @@ public class TelegramOutboundMessageJobHandlerTests(DatabaseFixture database) : 
     }
 
     [Fact]
-    public async Task ExecuteAsync_RetryableFailureThenSuccess_RespectsRetryTimingAndEventuallySends()
+    public async Task ExecuteAsync_RetryableFailureThenSuccess_PersistedScheduleCannotBeBypassed()
     {
         var scenario = await CreateOutboundScenarioAsync(maxAttempts: 3);
         transport.Handler = (_, _) => Task.FromResult(
@@ -250,10 +250,24 @@ public class TelegramOutboundMessageJobHandlerTests(DatabaseFixture database) : 
         Assert.Equal(BaseTime.AddSeconds(42), pending.NextAttemptAt);
         Assert.Equal("queued", (await ReadMessageAsync(scenario)).Status);
 
-        var secondJob = await ReclaimJobAsync(scenario, newAttempt: 2, LockedAt.AddMinutes(1));
+        var recoveredJob = await ReclaimJobAsync(scenario, newAttempt: 2, LockedAt.AddSeconds(10));
+        var premature = await CreateHandler(BaseTime.AddSeconds(41)).ExecuteAsync(recoveredJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.RetryRequested, premature.Outcome);
+        Assert.Equal(BaseTime.AddSeconds(42), premature.RetryAt);
+        Assert.Single(transport.Requests);
+        Assert.Equal(1, Assert.Single(await ReadDeliveriesAsync(scenario)).AttemptCount);
+
+        var duplicateJob = await CreateJobAsync(scenario.TenantId, scenario.OutboundMessageId);
+        var duplicate = await CreateHandler(BaseTime.AddSeconds(20)).ExecuteAsync(duplicateJob, CancellationToken.None);
+
+        Assert.Equal(JobExecutionOutcome.RetryRequested, duplicate.Outcome);
+        Assert.Equal(BaseTime.AddSeconds(42), duplicate.RetryAt);
+        Assert.Single(transport.Requests);
+
         transport.Handler = (_, _) => Task.FromResult(OutboundDeliveryResult.ConfirmedSent(888));
 
-        var second = await CreateHandler(BaseTime.AddMinutes(1)).ExecuteAsync(secondJob, CancellationToken.None);
+        var second = await CreateHandler(BaseTime.AddSeconds(42)).ExecuteAsync(recoveredJob, CancellationToken.None);
 
         Assert.Equal(JobExecutionOutcome.Completed, second.Outcome);
         Assert.Equal(2, transport.Requests.Count);
