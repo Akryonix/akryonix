@@ -25,6 +25,25 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         ON CONFLICT (tenant_id, external_message_id) WHERE external_message_id IS NOT NULL DO NOTHING
         """;
 
+    private const string MarkOutboundSent = """
+        UPDATE messages
+        SET status = 'sent',
+            external_message_id = @external_message_id
+        WHERE tenant_id = @tenant_id
+          AND id = @id
+          AND direction = 'outbound'
+          AND status = 'queued'
+        """;
+
+    private const string MarkOutboundFailed = """
+        UPDATE messages
+        SET status = 'failed'
+        WHERE tenant_id = @tenant_id
+          AND id = @id
+          AND direction = 'outbound'
+          AND status = 'queued'
+        """;
+
     private const string Exists = """
         SELECT EXISTS (
             SELECT 1 FROM messages WHERE tenant_id = @tenant_id AND external_message_id = @external_message_id)
@@ -86,6 +105,47 @@ public sealed class PostgresMessageRepository(NpgsqlDataSource dataSource) : IMe
         command.Parameters.AddWithValue("estimated_cost_micros", message.EstimatedCostMicros);
         // Npgsql solo escribe DateTimeOffset en timestamptz con offset 0 (UTC).
         command.Parameters.AddWithValue("created_at", message.CreatedAt.ToUniversalTime());
+
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    /// <summary>
+    /// Marca un mensaje saliente en cola como aceptado por el canal dentro de una transacción existente,
+    /// preservando contenido, remitente y metadatos de tokens.
+    /// </summary>
+    public static async Task<bool> MarkOutboundSentAsync(
+        TenantTransaction scope,
+        Guid tenantId,
+        Guid messageId,
+        string externalMessageId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalMessageId);
+
+        await using var command = scope.CreateCommand(MarkOutboundSent);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", messageId);
+        command.Parameters.AddWithValue("external_message_id", externalMessageId);
+
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    /// <summary>
+    /// Marca un mensaje saliente en cola como fallido definitivamente dentro de una transacción existente,
+    /// preservando contenido, remitente y metadatos de tokens.
+    /// </summary>
+    public static async Task<bool> MarkOutboundFailedAsync(
+        TenantTransaction scope,
+        Guid tenantId,
+        Guid messageId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        await using var command = scope.CreateCommand(MarkOutboundFailed);
+        command.Parameters.AddWithValue("tenant_id", tenantId);
+        command.Parameters.AddWithValue("id", messageId);
 
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
