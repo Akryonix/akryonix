@@ -27,7 +27,23 @@ public partial class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLif
 
     private PostgresJobQueue CreateQueue() => new(database.DataSource);
 
-    public async Task InitializeAsync() => await EnsureIsolatedQueueAsync();
+    // Mismo candado que usan las pruebas de extremo a extremo de Api.Tests (762000001): mientras ellas
+    // corren, hay jobs elegibles propios en la cola global y esta clase debe esperar su turno.
+    private const long QueueLockKey = 762_000_001;
+
+    private NpgsqlConnection? lockConnection;
+
+    public async Task InitializeAsync()
+    {
+        lockConnection = await database.DataSource.OpenConnectionAsync();
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_lock(@key)", lockConnection))
+        {
+            command.Parameters.AddWithValue("key", QueueLockKey);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await EnsureIsolatedQueueAsync();
+    }
 
     public async Task DisposeAsync()
     {
@@ -39,6 +55,17 @@ public partial class PostgresJobQueueTests(DatabaseFixture database) : IAsyncLif
             command.Parameters.AddWithValue("id", id);
             await command.ExecuteNonQueryAsync();
             await scope.CommitAsync(CancellationToken.None);
+        }
+
+        if (lockConnection is not null)
+        {
+            await using (var unlock = new NpgsqlCommand("SELECT pg_advisory_unlock(@key)", lockConnection))
+            {
+                unlock.Parameters.AddWithValue("key", QueueLockKey);
+                await unlock.ExecuteNonQueryAsync();
+            }
+
+            await lockConnection.DisposeAsync();
         }
     }
 

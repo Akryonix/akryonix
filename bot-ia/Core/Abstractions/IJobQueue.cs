@@ -45,4 +45,21 @@ public interface IJobQueue
         DateTimeOffset staleBefore,
         DateTimeOffset retryAt,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reclama el siguiente job elegible restringido a los tipos y tenants del filtro, o <c>null</c>.
+    /// Nunca reclama otros tipos, tenants ni productos. Operación interna de confianza para workers.
+    /// </summary>
+    Task<ClaimedJob?> ClaimNextAsync(JobClaimFilter filter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Igual que <see cref="RecoverStaleJobsAsync(Guid, DateTimeOffset, DateTimeOffset, CancellationToken)"/>
+    /// pero solo para los tipos de job indicados.
+    /// </summary>
+    Task<int> RecoverStaleJobsAsync(
+        Guid tenantId,
+        IReadOnlyCollection<JobType> types,
+        DateTimeOffset staleBefore,
+        DateTimeOffset retryAt,
+        CancellationToken cancellationToken);
 }
