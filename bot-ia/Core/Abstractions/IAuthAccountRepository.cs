@@ -11,6 +11,12 @@ public interface IAuthAccountRepository
     /// <summary>Busca una cuenta por su correo normalizado, o <c>null</c> si no existe.</summary>
     Task<AuthAccount?> FindByEmailAsync(EmailAddress email, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Lee una cuenta por identificador sin cargar su credencial (<see cref="AuthAccount.PasswordHash"/> es
+    /// <c>null</c>), o <c>null</c> si no existe.
+    /// </summary>
+    Task<AuthAccount?> FindSummaryByIdAsync(Guid accountId, CancellationToken cancellationToken);
+
     /// <summary>Lista únicamente las membresías de la cuenta indicada.</summary>
     Task<IReadOnlyList<TenantMembership>> ListMembershipsAsync(Guid accountId, CancellationToken cancellationToken);
 

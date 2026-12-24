@@ -410,7 +410,7 @@ public class TelegramWebhookApiTests(CustomWebApplicationFactory factory) : ICla
     // ---------- Autenticación existente de /api ----------
 
     [Fact]
-    public async Task ApiRoutes_WithoutApiKey_StillReturn401EvenWithWebhookSecret()
+    public async Task ApiRoutes_WithoutBearer_StillReturn401EvenWithWebhookSecret()
     {
         using var client = CreateClient();
         using var request = new HttpRequestMessage(

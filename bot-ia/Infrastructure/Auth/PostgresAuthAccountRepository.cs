@@ -17,6 +17,11 @@ public sealed class PostgresAuthAccountRepository(NpgsqlDataSource dataSource) :
         FROM auth_get_account_by_email(@email)
         """;
 
+    private const string FindSummary = """
+        SELECT account_id, email, email_verified_at, status
+        FROM auth_get_account_summary(@account_id)
+        """;
+
     private const string ListMemberships = """
         SELECT membership_id, tenant_id, tenant_name, tenant_status, role, is_active
         FROM auth_list_account_memberships(@account_id)
@@ -46,6 +51,30 @@ public sealed class PostgresAuthAccountRepository(NpgsqlDataSource dataSource) :
             reader.IsDBNull(2) ? null : PasswordHash.FromOpaque(reader.GetString(2)),
             reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
             ParseAccountStatus(reader.GetString(4)));
+    }
+
+    public async Task<AuthAccount?> FindSummaryByIdAsync(Guid accountId, CancellationToken cancellationToken)
+    {
+        if (accountId == Guid.Empty)
+        {
+            throw new AuthValidationException("La cuenta es obligatoria.");
+        }
+
+        await using var command = dataSource.CreateCommand(FindSummary);
+        command.Parameters.AddWithValue("account_id", accountId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return AuthAccount.Create(
+            reader.GetGuid(0),
+            EmailAddress.Parse(reader.GetString(1)),
+            null,
+            reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
+            ParseAccountStatus(reader.GetString(3)));
     }
 
     public async Task<IReadOnlyList<TenantMembership>> ListMembershipsAsync(

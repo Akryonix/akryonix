@@ -73,6 +73,7 @@ Sandbox.Telegram ──► Infrastructure ──► Core
     - Recurso: `PUT /api/tenants/{tenantId:guid}/products/{productId:guid}` (`UpdateProduct`)
   - Middleware `ApiKeyMiddleware` (`X-Api-Key`), CORS (`Cors:AllowedOrigins`) y `/openapi/v1.json`.
 - **Sandbox:** `SandboxRunner` y `AdminConfigurator` funcionando sobre Telegram long polling.
+- **Autenticación por correo y sesiones (`ACR-INT-B2.2`, `ACR-DEC-014`):** `Core/Auth` (`AuthenticationService`, `PasswordPolicy`, `OpaqueToken`, `SessionState`, `BusinessSlug`), puertos `IAuthSessionStore`, `IAccountTokenStore`, `IAccountPasswordHasher` e `IAuthEmailSender`; `Infrastructure/Auth` (`PostgresAuthSessionStore`, `PostgresAccountTokenStore`) sobre la migración `010`; `Api/Auth` (JWT, `JwtBearerConfigurator`, `TenantOwnerHandler`, hasher de ASP.NET Core Identity, límites de tasa) y `Api/Endpoints/AuthEndpoints.cs`. Contrato HTTP en [`bot-ia/Api/README.md`](../bot-ia/Api/README.md).
 - **Fundación de autenticación (`ACR-INT-B2.1`, `ACR-DEC-014`):** `Core/Auth` (`EmailAddress`, `PasswordHash` opaco y no serializable, `AuthAccount`, `TenantMembership`, `MembershipAuthorization`, `BusinessProvisioningRequest`) y `Infrastructure/Auth` (`PostgresAuthAccountRepository`, `PostgresBusinessProvisioner`) sobre la migración `009`. Sin endpoints, JWT, Google, correo ni cambio del `X-Api-Key` provisional; el aprovisionamiento es interno.
 
 ### Planificado (NO implementado aún en código)
@@ -82,14 +83,14 @@ Sandbox.Telegram ──► Infrastructure ──► Core
 - Registro de pedidos, control de stock/descuentos, configuración de métodos de pago y verificación manual de pagos (`ACR-DEC-004` a `ACR-DEC-013`).
 - Resiliencia de IA con modelos de respaldo y respuestas predefinidas (`ACR-DEC-003`).
 - Configuración dinámica por negocio en PostgreSQL (`ACR-DEC-005`).
-- Endpoints de autenticación, emisión/validación de JWT (15 min) y sesiones de refresco (7 días), Google, verificación y recuperación por correo (en reemplazo de `X-Api-Key`; ver `ACR-DEC-014`).
+- Google OAuth (`ACR-INT-B2.3`) y un proveedor real de correo para verificación y recuperación (ver `ACR-DEC-014`).
 
 ---
 
 ## 4. Convenciones de configuración, seguridad y entorno
 
 - **Rol de base de datos:** La `Api` y el backend operativo se conectan siempre como `akryonix_api` (miembro de `akryonix_app`, sujeto a RLS), nunca como `postgres` ni `akryonix_owner`.
-- **Autenticación provisional:** `X-Api-Key` comparado en tiempo constante; fail-closed si `Api:ApiKey` no está configurado. `/openapi/v1.json` es público.
+- **Autenticación:** JWT de acceso (HS256, 15 min) validado con el handler oficial `JwtBearer` y contrastado en cada petición con la sesión persistida (`auth_get_session`); las rutas `/api/tenants/{tenantId}/...` exigen la política `TenantOwner` (negocio de la ruta = negocio de la sesión, y cuenta, correo, negocio y membresía releídos de PostgreSQL; rol `owner`). El `X-Api-Key` global ya no autoriza nada (`ApiKeyMiddleware` quedó sin registrar). `/openapi/v1.json` y el webhook de Telegram (secreto propio) no cambian. Configuración: `Auth:Jwt:SigningKey` (≥32 bytes, sin valor por defecto; sin ella todo falla cerrado), `Auth:Jwt:Issuer`/`Audience`, `Auth:Registration:*`, `Auth:RateLimits:*`, `Auth:Password:*`.
 - **CORS:** Orígenes en `Cors:AllowedOrigins` (`Cors__AllowedOrigins`), separados por coma; por defecto `http://localhost:3000`.
 - **Secretos:** Nunca en el repositorio. Usar `dotnet user-secrets` en local o variables de entorno (`ConnectionStrings__Akryonix`, `Api__ApiKey`, `Gemini__ApiKey`, `Telegram__BotToken`, `Telegram__AdminUserIds`).
 - **Entorno Railway:**

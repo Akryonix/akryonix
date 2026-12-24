@@ -45,6 +45,9 @@ builder.Services.AddSingleton(serviceProvider =>
     return NpgsqlDataSource.Create(connectionString);
 });
 
+// Autenticación propia (JWT + sesiones persistidas) y autorización por negocio.
+builder.Services.AddAkryonixAuthentication();
+
 builder.Services.AddScoped<IBotConfigRepository, PostgresBotConfigRepository>();
 builder.Services.AddScoped<IBotConfigAdminRepository, PostgresBotConfigRepository>();
 builder.Services.AddScoped<IProductRepository, PostgresProductRepository>();
@@ -70,8 +73,12 @@ builder.Services.AddTelegramWorker();
 var app = builder.Build();
 
 app.UseCors("Panel");
-app.UseMiddleware<ApiKeyMiddleware>();
+app.UseMiddleware<AuthRequestLimitsMiddleware>();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapOpenApi();
+app.MapAuthEndpoints();
 app.MapBotEndpoints();
 app.MapProductEndpoints();
 app.MapTelegramWebhookEndpoints();

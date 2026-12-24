@@ -12,18 +12,18 @@ Levanta PostgreSQL desde la raíz del repositorio:
 docker compose -f infra/docker-compose.yml up -d
 ```
 
-Guarda la conexión del usuario de aplicación y una API key de desarrollo en user-secrets:
+Guarda la conexión del usuario de aplicación y la clave de firma de los JWT en user-secrets
+(genera la clave con `openssl rand -base64 48` o equivalente; **no existe un valor por defecto**):
 
 ```powershell
 dotnet user-secrets set --project bot-ia/Api "ConnectionStrings:Akryonix" "Host=localhost;Port=5433;Database=akryonix;Username=akryonix_api;Password=akryonix_api_dev"
-dotnet user-secrets set --project bot-ia/Api "Api:ApiKey" "local-development-key"
+dotnet user-secrets set --project bot-ia/Api "Auth:Jwt:SigningKey" "<clave-aleatoria-de-al-menos-32-bytes>"
 dotnet user-secrets set --project bot-ia/Api "Gemini:ApiKey" "tu-api-key-de-gemini"
 ```
 
-La autenticación mediante `X-Api-Key` es provisional para el piloto. No reemplaza la futura
-autenticación de usuarios del panel. Los valores también pueden configurarse con las variables
-`ConnectionStrings__Akryonix`, `Api__ApiKey` y `Gemini__ApiKey`; `appsettings.json` no contiene
-secretos.
+Los valores también pueden configurarse con las variables `ConnectionStrings__Akryonix`,
+`Auth__Jwt__SigningKey` y `Gemini__ApiKey`; `appsettings.json` no contiene secretos. El antiguo
+`X-Api-Key` (`Api:ApiKey`) **ya no se usa**: no autoriza ninguna ruta ni actúa como respaldo.
 
 Inicia la API:
 
@@ -39,7 +39,10 @@ Para desplegar en Railway, ver [`infra/railway/README.md`](../../infra/railway/R
 
 ## Endpoints
 
-Todas las rutas `/api` requieren el encabezado `X-Api-Key`.
+Las rutas `/api/tenants/{tenantId}/...` requieren `Authorization: Bearer <access_token>` con
+alcance de negocio y rol `owner` (ver [Autenticación](#autenticación)). Una cuenta sin
+selección de negocio, un negocio distinto al de la ruta, el rol `admin`/`user` o una cuenta,
+correo, negocio o membresía no vigentes reciben **403**; sin token válido, **401**.
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
@@ -59,6 +62,122 @@ contrato usan `snake_case`.
 
 La vista previa usa Gemini por REST y no guarda conversaciones. Si el bot tiene `catalog`
 habilitado, incluye sus productos activos en el contexto enviado al modelo.
+
+## Autenticación
+
+La API es la dueña de la autenticación y la autorización (`ACR-DEC-014`). Next.js solo la
+consume. Todas las respuestas de `/api/auth/*` llevan `Cache-Control: no-store`; los cuerpos
+están limitados a 16 KB. Los errores son `{ "error": "<mensaje en español>" }`.
+
+### Rutas
+
+| Método | Ruta | Autenticación | Resultado |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | pública (deshabilitada por defecto) | `202` genérico, `403` si está deshabilitado |
+| POST | `/api/auth/login` | pública | `200` sesión, `401` credenciales, `403` correo sin verificar |
+| POST | `/api/auth/refresh` | pública (refresh token) | `200` sesión nueva, `401` |
+| POST | `/api/auth/logout` | access token | `204`, revoca la sesión del servidor |
+| GET | `/api/auth/me` | access token | `200` cuenta, negocio actual y negocios elegibles |
+| GET | `/api/auth/tenants` | access token | `200` lista de negocios elegibles |
+| POST | `/api/auth/select-tenant` | access token | `200` nuevo access token, `403` |
+| POST | `/api/auth/verify-email` | pública (token del correo) | `200`, `400` |
+| POST | `/api/auth/resend-verification` | pública | `202` genérico |
+| POST | `/api/auth/forgot-password` | pública | `202` genérico |
+| POST | `/api/auth/reset-password` | pública (token del correo) | `200`, `400` |
+
+Códigos comunes: `400` validación, `401` sin sesión válida, `403` sin permiso, `413` cuerpo
+demasiado grande, `429` límite de tasa (con `Retry-After`) y `503` configuración o persistencia no
+disponibles (falla cerrado).
+
+### Contratos (JSON `snake_case`)
+
+**`POST /api/auth/login`** — solicitud `{ "identifier": "<correo>", "password": "..." }`. El
+identificador debe ser un correo (un teléfono nunca es válido); `email` se acepta como alias de
+`identifier`. Respuesta (también la de `/api/auth/refresh`):
+
+```json
+{
+  "access_token": "<JWT>", "token_type": "Bearer", "expires_in": 900,
+  "refresh_token": "<token opaco>", "refresh_expires_at": "2026-12-30T12:00:00+00:00",
+  "account": { "id": "<guid>", "email": "ana@ejemplo.com", "email_verified": true },
+  "tenant_selection_required": false,
+  "tenant": { "tenant_id": "<guid>", "name": "Negocio", "role": "owner" },
+  "tenants": [ { "tenant_id": "<guid>", "name": "Negocio", "role": "owner" } ]
+}
+```
+
+Con un único negocio elegible se selecciona automáticamente. Con varios, `tenant` es `null`,
+`tenant_selection_required` es `true` y el token es solo de cuenta: sirve para `/api/auth/*`, nunca
+para rutas de negocio. Sin negocios elegibles, `tenants` está vacío. `role` es informativo; el
+servidor nunca acepta rol ni negocio del cliente.
+
+**`POST /api/auth/refresh`** — `{ "refresh_token": "..." }`. Cada uso rota el refresh token
+(el anterior queda consumido). Reutilizar un token ya consumido, o refrescar con una sesión
+vencida o revocada, devuelve `401` y **revoca toda la sesión**. Dos refrescos concurrentes con el
+mismo token no pueden emitir dos reemplazos: el segundo recibe `401` y la sesión queda revocada, así
+que el cliente debe serializar los refrescos.
+
+**`POST /api/auth/select-tenant`** — `{ "tenant_id": "<guid>" }` con `Authorization: Bearer`.
+Respuesta `{ "access_token", "token_type", "expires_in", "tenant": { ... } }`. El nuevo token
+reemplaza al anterior: los access tokens previos de la sesión dejan de ser válidos. El refresh token
+no cambia.
+
+**`POST /api/auth/register`** — `{ "first_name", "last_name", "full_name", "business_name",
+"email", "phone", "country", "password" }` (`full_name` opcional si hay nombre y apellido). Rol,
+verificación y plan no se aceptan del cliente. Responde `202` con un mensaje genérico, también si el
+correo ya existe. No emite sesión: hay que verificar el correo. Está **deshabilitado por defecto**.
+
+**`POST /api/auth/verify-email`** — `{ "token": "..." }`. **`POST /api/auth/resend-verification`**
+y **`POST /api/auth/forgot-password`** — `{ "email": "..." }` (`202` idéntico exista o no la
+cuenta). **`POST /api/auth/reset-password`** — `{ "token": "...", "password": "..." }`: cambia la
+contraseña, revoca todas las sesiones de la cuenta y **no** inicia sesión.
+
+Contraseñas: de 15 a 256 caracteres, sin reglas de composición, sin truncamiento.
+
+### Token y sesión
+
+- **Access JWT** (HS256, 15 min): claims `iss`, `aud`, `sub` (cuenta), `sid` (sesión), `jti`,
+  `iat`/`nbf`/`exp`, `sv` (versión de selección) y, con negocio seleccionado, `tid` y `mid`. No
+  lleva rol. Cada petición se contrasta con la sesión persistida (vigente, no revocada, cuenta activa
+  y verificada, y selección igual a la del token), por lo que `logout`, un reinicio de contraseña o un
+  cambio de negocio invalidan los tokens emitidos de inmediato. Rutas de negocio: negocio de la ruta =
+  negocio de la sesión; cuenta, correo, negocio y membresía se releen de PostgreSQL y el rol
+  `owner` sale de la base.
+- **Refresh token**: opaco, 256 bits, 7 días de expiración **absoluta** (rotar no la extiende). Solo
+  se almacena su hash.
+- Tokens de verificación (24 h) y recuperación (30 min): de un solo uso, solo su hash se almacena y
+  la emisión se limita a una por minuto por cuenta y propósito.
+
+### Configuración
+
+| Clave | Descripción |
+| --- | --- |
+| `Auth:Jwt:SigningKey` | **Obligatoria**, ≥32 bytes (secreto/variable de entorno). Sin ella: `503` y ningún token se acepta. |
+| `Auth:Jwt:Issuer`, `Auth:Jwt:Audience` | No secretos; por defecto `akryonix-api` y `akryonix-dashboard`. |
+| `Auth:Registration:Enabled` | `false` por defecto. |
+| `Auth:Registration:PlanId`, `SubscriptionStatus` (`active`\|`trialing`), `PeriodDays`, `TrialDays` | Plan y período del registro; **sin valores por defecto** (si faltan: `503`). |
+| `Auth:Password:Iterations` | PBKDF2-HMAC-SHA512; por defecto 210 000, mínimo efectivo 100 000. |
+| `Auth:Password:MaxConcurrency` | Verificaciones de contraseña simultáneas (por defecto 4; saturado: `503`). |
+| `Auth:RateLimits:Login`/`Register`/`Verify`/`Recovery`/`Refresh` | Solicitudes por minuto y dirección de origen (por defecto 10/5/10/5/30). |
+
+Correo: **no hay proveedor aprobado ni conectado**. Registro, `resend-verification` y
+`forgot-password` fallan cerrados con `503` hasta que se registre una implementación de
+`IAuthEmailSender`. No se debe asumir que hay entrega real de correos.
+
+### Contrato para el BFF de Next.js (futuro; `web/` no se modifica aquí)
+
+El navegador nunca debe ver los tokens. El BFF (rutas de Next.js en el servidor) debe:
+
+1. Llamar a `login`/`refresh` desde el servidor y guardar el `refresh_token` (y el access token) en
+   cookies **`HttpOnly; Secure; SameSite=Lax` o `Strict`** con alcance mínimo.
+2. Proteger las mutaciones del BFF con **CSRF** (token por doble envío o verificación de `Origin`).
+3. Reenviar al backend con `Authorization: Bearer <access_token>` en el servidor; nunca exponer el JWT
+   a JavaScript del cliente.
+4. **Serializar** los refrescos por sesión (un solo `refresh` en vuelo) y reemplazar el refresh token
+   guardado en cada respuesta.
+5. Tratar `401` como sesión terminada (volver a iniciar sesión) y `403` como falta de permiso.
+6. Reenviar la IP del cliente solo si el despliegue confía en un proxy conocido: los límites de tasa se
+   calculan por dirección de origen y, sin esto, todo el tráfico del BFF compartiría un único cubo.
 
 ## Webhook de Telegram
 

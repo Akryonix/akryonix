@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Akryonix.BotIa.Api.Auth;
 using Akryonix.BotIa.Api.Contracts;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.Catalog;
@@ -13,6 +14,7 @@ public static class ProductEndpoints
     public static IEndpointRouteBuilder MapProductEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/tenants/{tenantId:guid}/products").WithTags("Products");
+        group.RequireAuthorization(TenantOwnerRequirement.PolicyName);
 
         group.MapGet("", GetAllAsync).WithName("GetProducts");
         group.MapPost("", CreateAsync).WithName("CreateProduct");
