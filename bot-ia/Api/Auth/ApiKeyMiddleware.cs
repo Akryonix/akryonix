@@ -4,7 +4,10 @@ using Akryonix.BotIa.Api.Contracts;
 
 namespace Akryonix.BotIa.Api.Auth;
 
-/// <summary>Autenticación provisional del piloto mediante el encabezado <c>X-Api-Key</c>.</summary>
+/// <summary>
+/// OBSOLETO desde <c>ACR-INT-B2.2</c>: ya no se registra en la canalización y no autoriza ninguna ruta. Se conserva
+/// únicamente porque eliminar archivos requiere confirmación humana; no debe reactivarse como respaldo.
+/// </summary>
 public sealed class ApiKeyMiddleware(RequestDelegate next, IConfiguration configuration)
 {
     public const string HeaderName = "X-Api-Key";

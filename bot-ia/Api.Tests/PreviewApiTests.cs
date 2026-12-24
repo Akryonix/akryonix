@@ -29,10 +29,10 @@ public class PreviewApiTests(CustomWebApplicationFactory factory) : IClassFixtur
             services.AddSingleton(llmProvider);
         }));
 
-    private static HttpClient AuthenticatedClient(WebApplicationFactory<Program> host)
+    private HttpClient AuthenticatedClient(WebApplicationFactory<Program> host)
     {
         var client = host.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Api-Key", CustomWebApplicationFactory.ApiKey);
+        client.DefaultRequestHeaders.Authorization = factory.OwnerAuthorization(SandboxTenantId);
         return client;
     }
 
@@ -99,7 +99,7 @@ public class PreviewApiTests(CustomWebApplicationFactory factory) : IClassFixtur
     }
 
     [Fact]
-    public async Task Preview_WithoutApiKey_ReturnsUnauthorized()
+    public async Task Preview_WithoutCredentials_ReturnsUnauthorized()
     {
         var llm = new StubLlmProvider();
         await using var host = WithLlm(llm);

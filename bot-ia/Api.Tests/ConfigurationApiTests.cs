@@ -24,7 +24,7 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
         Guid.Parse("00000000-0000-4000-a000-000000000001");
 
     [Fact]
-    public async Task GetBots_WithoutApiKey_ReturnsUnauthorized()
+    public async Task GetBots_WithoutCredentials_ReturnsUnauthorized()
     {
         using var client = factory.CreateClient();
 
@@ -34,7 +34,7 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
     }
 
     [Fact]
-    public async Task GetOpenApi_WithoutApiKey_ReturnsGeneratedDocument()
+    public async Task GetOpenApi_WithoutCredentials_ReturnsGeneratedDocument()
     {
         using var client = factory.CreateClient();
 
@@ -173,7 +173,9 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
 
         var response = await client.GetAsync($"/api/tenants/{OtherTenantId}/bots/{SandboxBotId}");
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        // Antes: 404 por aislamiento RLS. Ahora el negocio ajeno se rechaza ya en la autorización (403).
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain(SandboxBotId.ToString(), await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -311,12 +313,12 @@ public class ConfigurationApiTests(CustomWebApplicationFactory factory) : IClass
             }
 
             var otherTenant = await client.GetAsync($"/api/tenants/{OtherTenantId}/products");
-            Assert.Equal(HttpStatusCode.OK, otherTenant.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, otherTenant.StatusCode);
             Assert.DoesNotContain(productId.ToString(), await otherTenant.Content.ReadAsStringAsync());
 
             var crossTenantUpdate = await client.PutAsJsonAsync(
                 $"/api/tenants/{OtherTenantId}/products/{productId}", legacyService, JsonOptions);
-            Assert.Equal(HttpStatusCode.NotFound, crossTenantUpdate.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, crossTenantUpdate.StatusCode);
 
             var physicalProduct = new
             {

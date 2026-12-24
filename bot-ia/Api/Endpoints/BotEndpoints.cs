@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Akryonix.BotIa.Api.Auth;
 using Akryonix.BotIa.Api.Contracts;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
@@ -15,6 +16,7 @@ public static class BotEndpoints
     public static IEndpointRouteBuilder MapBotEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/tenants/{tenantId:guid}/bots").WithTags("Bots");
+        group.RequireAuthorization(TenantOwnerRequirement.PolicyName);
 
         group.MapGet("", GetAllAsync).WithName("GetBots");
         group.MapGet("/{botId:guid}", GetByIdAsync).WithName("GetBot");
