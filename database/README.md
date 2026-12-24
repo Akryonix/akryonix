@@ -32,12 +32,18 @@ psql "$DATABASE_URL" -f database/migrations/007_restricted_job_claim.sql
 psql "$DATABASE_URL" -f database/migrations/008_user_and_catalog_alignment.sql
 psql "$DATABASE_URL" -f database/migrations/009_authentication_foundation.sql
 psql "$DATABASE_URL" -f database/migrations/010_authentication_sessions.sql
+psql "$DATABASE_URL" -f database/migrations/011_authentication_credential_fencing.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
 En el entorno de pruebas en Railway la guía documenta [`infra/railway/init-db.sh`](../infra/railway/init-db.sh), que registra archivos aplicados en `akryonix_applied_sql` e incluye los seeds de desarrollo *(estado real de ejecución en Railway no verificado; ver [`docs/BACKEND_CONTEXT.md`](../docs/BACKEND_CONTEXT.md) §4)*. Las migraciones deben ejecutarse con un usuario administrador (por ejemplo `postgres` en local/Railway o un rol administrativo en servidor propio). `002` corre en una sola transacción: si algo falla, no se aplica nada.
 
 ### Configuración local de pruebas de autenticación
+
+Aplica la migración 011 antes de ejecutar la API y las pruebas de autenticación. La creación de sesión
+comprueba bajo bloqueo de cuenta la versión de credencial observada durante el login. La recuperación
+usa el mismo bloqueo, incrementa la versión y revoca las sesiones en una sola transacción. El rol de
+aplicación solo puede crear sesiones mediante `auth_create_verified_session`.
 
 Las pruebas de autenticación requieren dos variables de entorno del proceso: `AKRYONIX_TEST_DB` para el rol de
 aplicación y `AKRYONIX_TEST_ADMIN_DB` para el rol que crea bases temporales y limpia identidades globales. Ambas

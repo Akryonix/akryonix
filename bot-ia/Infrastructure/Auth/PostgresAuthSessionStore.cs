@@ -6,13 +6,14 @@ using NpgsqlTypes;
 namespace Akryonix.BotIa.Infrastructure.Auth;
 
 /// <summary>
-/// Sesiones y refresh tokens rotativos mediante funciones <c>SECURITY DEFINER</c> (migración 010). Cada
+/// Sesiones y refresh tokens rotativos mediante funciones <c>SECURITY DEFINER</c> (migraciones 010 y 011). Cada
 /// operación es una única llamada atómica; solo viajan hashes de tokens.
 /// </summary>
 public sealed class PostgresAuthSessionStore(NpgsqlDataSource dataSource) : IAuthSessionStore
 {
     public async Task<SessionState?> CreateAsync(
         Guid accountId,
+        long credentialVersion,
         string refreshTokenHash,
         DateTimeOffset now,
         DateTimeOffset expiresAt,
@@ -22,9 +23,10 @@ public sealed class PostgresAuthSessionStore(NpgsqlDataSource dataSource) : IAut
         await using var command = dataSource.CreateCommand(
             """
             SELECT session_id, selected_tenant_id, selected_membership_id, selection_version
-            FROM auth_create_session(@account_id, @refresh_hash, @now, @expires_at, @tenant_id)
+            FROM auth_create_verified_session(@account_id, @credential_version, @refresh_hash, @now, @expires_at, @tenant_id)
             """);
         command.Parameters.Add(new NpgsqlParameter("account_id", NpgsqlDbType.Uuid) { Value = accountId });
+        command.Parameters.Add(new NpgsqlParameter("credential_version", NpgsqlDbType.Bigint) { Value = credentialVersion });
         command.Parameters.Add(new NpgsqlParameter("refresh_hash", NpgsqlDbType.Text) { Value = refreshTokenHash });
         command.Parameters.Add(Timestamp("now", now));
         command.Parameters.Add(Timestamp("expires_at", expiresAt));

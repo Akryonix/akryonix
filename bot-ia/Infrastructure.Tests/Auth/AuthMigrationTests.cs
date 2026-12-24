@@ -197,7 +197,7 @@ public class AuthMigrationTests(MigrationTemplateFixture fixture) : IClassFixtur
     {
         var database = await fixture.CreateDatabaseAsync();
         await SeedLegacyAsync(database);
-        await AdminDatabase.ApplyMigrationsAsync(database, 9, 9);
+        await AdminDatabase.ApplyMigrationsAsync(database, 9, 11);
 
         await using var dataSource = NpgsqlDataSource.Create(AdminDatabase.ApplicationConnectionString(database));
         var repository = new PostgresAuthAccountRepository(dataSource);

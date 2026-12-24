@@ -20,6 +20,10 @@ public sealed record AuthAccount
     [JsonIgnore]
     public PasswordHash? PasswordHash { get; init; }
 
+    /// <summary>Versión interna leída junto con la credencial para validar la creación de sesión.</summary>
+    [JsonIgnore]
+    public long CredentialVersion { get; init; }
+
     public DateTimeOffset? EmailVerifiedAt { get; init; }
 
     public required AccountStatus Status { get; init; }

@@ -6,7 +6,7 @@ namespace Akryonix.BotIa.Infrastructure.Tests.Auth;
 
 /// <summary>
 /// Migración 010 y almacenes de sesión/tokens sobre bases aisladas y desechables (nunca la de desarrollo):
-/// cadena limpia 001-010, actualización 009 a 010 con datos heredados, rotación atómica, reutilización,
+/// cadena limpia 001-011, actualizaciones con datos heredados, rotación atómica, reutilización,
 /// concurrencia y revocación irreversible.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -14,16 +14,18 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
 {
     private static readonly string[] SessionFunctions =
     [
-        "auth_create_session", "auth_get_session", "auth_rotate_refresh_token", "auth_select_tenant",
+        "auth_create_verified_session", "auth_get_login_account", "auth_get_session", "auth_rotate_refresh_token", "auth_select_tenant",
         "auth_revoke_session", "auth_issue_account_token", "auth_verify_email", "auth_reset_password",
         "auth_get_account_summary",
     ];
+
+    private const long InitialCredentialVersion = 1;
 
     private static string Hash(char seed) => new(seed, 64);
 
     private static Task Sql(string database, string sql) => AdminDatabase.ExecuteAsync(database, sql);
 
-    private async Task<string> NewDatabaseAsync(int upTo = 10)
+    private async Task<string> NewDatabaseAsync(int upTo = 11)
     {
         var database = await fixture.CreateDatabaseAsync();
         await AdminDatabase.ApplyMigrationsAsync(database, 9, upTo);
@@ -67,7 +69,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
     private static DateTimeOffset Now => DateTimeOffset.UtcNow;
 
     [Fact]
-    public async Task Migrations001To010_OnCleanDatabase_CreateSecureObjects()
+    public async Task Migrations001To011_OnCleanDatabase_CreateSecureObjects()
     {
         var database = await NewDatabaseAsync();
 
@@ -99,8 +101,46 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         // Ningún texto plano posible: los hashes de token deben tener formato SHA-256 hexadecimal.
         var seed = await SeedAsync(database);
         var bad = await Assert.ThrowsAsync<PostgresException>(async () =>
-            await Sessions(database).CreateAsync(seed.AccountId, "token-en-claro", Now, Now.AddDays(7), null, default));
+            await Sessions(database).CreateAsync(seed.AccountId, InitialCredentialVersion, "token-en-claro", Now, Now.AddDays(7), null, default));
         Assert.Equal("23514", bad.SqlState);
+    }
+
+    [Fact]
+    public async Task Migration011_PopulatedUpgrade_PreservesSessionAndDisablesUnfencedCreation()
+    {
+        var database = await NewDatabaseAsync(upTo: 10);
+        var seed = await SeedAsync(database);
+        var now = Now;
+        await using var source = DataSource(database);
+        await using var legacy = source.CreateCommand("""
+            SELECT session_id FROM auth_create_session(@account, @hash, @now, @expires, NULL)
+            """);
+        legacy.Parameters.AddWithValue("account", seed.AccountId);
+        legacy.Parameters.AddWithValue("hash", Hash('1'));
+        legacy.Parameters.AddWithValue("now", now);
+        legacy.Parameters.AddWithValue("expires", now.AddDays(7));
+        var existing = Assert.IsType<Guid>(await legacy.ExecuteScalarAsync());
+        var tokens = new PostgresAccountTokenStore(source);
+        Assert.True(await tokens.IssueAsync(seed.AccountId, AccountTokenPurpose.ResetPassword,
+            Hash('9'), now, now.AddMinutes(30), TimeSpan.Zero, default));
+
+        await AdminDatabase.ApplyMigrationsAsync(database, 11, 11);
+
+        legacy.Parameters["hash"].Value = Hash('2');
+        var denied = await Assert.ThrowsAsync<PostgresException>(() => legacy.ExecuteScalarAsync());
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+        var sessions = new PostgresAuthSessionStore(source);
+        Assert.NotNull(await sessions.GetAsync(existing, seed.AccountId, now, default));
+        Assert.Equal(RefreshStatus.Rotated, (await sessions.RotateAsync(Hash('1'), Hash('3'), now, default)).Status);
+
+        var reset = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            tokens.ResetPasswordAsync(Hash('9'), PasswordHash.FromOpaque("hash-de-reemplazo"), now, default)));
+        Assert.Single(reset, succeeded => succeeded);
+        Assert.Null(await sessions.GetAsync(existing, seed.AccountId, now, default));
+        Assert.Null(await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion,
+            Hash('4'), now, now.AddDays(7), null, default));
+        Assert.NotNull(await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion + 1,
+            Hash('4'), now, now.AddDays(7), null, default));
     }
 
     [Fact]
@@ -126,7 +166,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
                    (SELECT count(*) FROM auth_accounts) || '/' || (SELECT count(*) FROM tenants)
             """);
 
-        await AdminDatabase.ApplyMigrationsAsync(database, 10, 10);
+        await AdminDatabase.ApplyMigrationsAsync(database, 10, 11);
 
         Assert.Equal(before, await AdminDatabase.ScalarAsync<string>(database, """
             SELECT (SELECT count(*) FROM users) || '/' || (SELECT count(*) FROM user_sessions) || '/' ||
@@ -155,14 +195,14 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var suspended = await SeedAsync(database, tenantStatus: "suspended");
         var healthy = await SeedAsync(database);
 
-        Assert.Null(await sessions.CreateAsync(unverified.AccountId, Hash('1'), Now, Now.AddDays(7), null, default));
-        Assert.Null(await sessions.CreateAsync(disabled.AccountId, Hash('2'), Now, Now.AddDays(7), null, default));
-        Assert.Null(await sessions.CreateAsync(inactive.AccountId, Hash('3'), Now, Now.AddDays(7), inactive.TenantId, default));
-        Assert.Null(await sessions.CreateAsync(suspended.AccountId, Hash('4'), Now, Now.AddDays(7), suspended.TenantId, default));
+        Assert.Null(await sessions.CreateAsync(unverified.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), null, default));
+        Assert.Null(await sessions.CreateAsync(disabled.AccountId, InitialCredentialVersion, Hash('2'), Now, Now.AddDays(7), null, default));
+        Assert.Null(await sessions.CreateAsync(inactive.AccountId, InitialCredentialVersion, Hash('3'), Now, Now.AddDays(7), inactive.TenantId, default));
+        Assert.Null(await sessions.CreateAsync(suspended.AccountId, InitialCredentialVersion, Hash('4'), Now, Now.AddDays(7), suspended.TenantId, default));
         // Un negocio ajeno a la cuenta nunca es elegible.
-        Assert.Null(await sessions.CreateAsync(healthy.AccountId, Hash('5'), Now, Now.AddDays(7), inactive.TenantId, default));
+        Assert.Null(await sessions.CreateAsync(healthy.AccountId, InitialCredentialVersion, Hash('5'), Now, Now.AddDays(7), inactive.TenantId, default));
 
-        var ok = await sessions.CreateAsync(healthy.AccountId, Hash('6'), Now, Now.AddDays(7), healthy.TenantId, default);
+        var ok = await sessions.CreateAsync(healthy.AccountId, InitialCredentialVersion, Hash('6'), Now, Now.AddDays(7), healthy.TenantId, default);
         Assert.NotNull(ok);
         Assert.Equal(healthy.MembershipId, ok.MembershipId);
         Assert.Equal(1, await AdminDatabase.ScalarAsync<long>(database, "SELECT count(*) FROM auth_sessions"));
@@ -174,7 +214,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var database = await NewDatabaseAsync();
         var sessions = Sessions(database);
         var seed = await SeedAsync(database);
-        var state = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
+        var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
 
         var first = await sessions.RotateAsync(Hash('1'), Hash('2'), Now, default);
         Assert.Equal(RefreshStatus.Rotated, first.Status);
@@ -196,14 +236,14 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var database = await NewDatabaseAsync();
         var sessions = Sessions(database);
         var seed = await SeedAsync(database);
-        var state = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), null, default);
+        var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), null, default);
 
         // Vencimiento absoluto de la sesión.
         var expired = await sessions.RotateAsync(Hash('1'), Hash('2'), Now.AddDays(8), default);
         Assert.Equal(RefreshStatus.Expired, expired.Status);
 
         var other = await SeedAsync(database);
-        await sessions.CreateAsync(other.AccountId, Hash('3'), Now, Now.AddDays(7), null, default);
+        await sessions.CreateAsync(other.AccountId, InitialCredentialVersion, Hash('3'), Now, Now.AddDays(7), null, default);
         await Sql(database, $"UPDATE auth_accounts SET status = 'disabled' WHERE id = '{other.AccountId}'");
         var denied = await sessions.RotateAsync(Hash('3'), Hash('4'), Now, default);
         Assert.Equal(RefreshStatus.Denied, denied.Status);
@@ -216,7 +256,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var database = await NewDatabaseAsync();
         var sessions = Sessions(database);
         var seed = await SeedAsync(database);
-        await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
+        await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
         await Sql(database, $"UPDATE users SET is_active = FALSE WHERE id = '{seed.MembershipId}'");
 
         var rotation = await sessions.RotateAsync(Hash('1'), Hash('2'), Now, default);
@@ -233,10 +273,10 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var database = await NewDatabaseAsync();
         var sessions = Sessions(database);
         var seed = await SeedAsync(database);
-        var state = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), null, default);
+        var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), null, default);
 
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(index =>
-            Task.Run(() => sessions.RotateAsync(Hash('1'), new string((char)('a' + index), 64), Now, default))));
+            Task.Run(() => sessions.RotateAsync(Hash('1'), Hash("abcdef02"[index]), Now, default))));
 
         Assert.Equal(1, results.Count(result => result.Status == RefreshStatus.Rotated));
         // Los demás ven el token consumido (reutilización) o la familia ya revocada: ninguno obtiene reemplazo.
@@ -263,7 +303,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
             var seed = await SeedAsync(database);
             var current = $"{round:x2}" + new string('a', 62);
             var replacement = $"{round:x2}" + new string('b', 62);
-            var state = await sessions.CreateAsync(seed.AccountId, current, Now, Now.AddDays(7), null, default);
+            var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, current, Now, Now.AddDays(7), null, default);
             var resetToken = $"{round:x2}" + new string('c', 62);
             Assert.True(await tokens.IssueAsync(
                 seed.AccountId, AccountTokenPurpose.ResetPassword, resetToken, Now, Now.AddMinutes(30), TimeSpan.Zero, default));
@@ -288,7 +328,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var database = await NewDatabaseAsync();
         var sessions = Sessions(database);
         var seed = await SeedAsync(database);
-        var state = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), null, default);
+        var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), null, default);
         Assert.True(await sessions.RevokeAsync(state!.SessionId, seed.AccountId, Now, default));
         Assert.False(await sessions.RevokeAsync(state.SessionId, seed.AccountId, Now, default));
 
@@ -310,7 +350,7 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
             SELECT '{second}', '{foreign.TenantId}', '{seed.AccountId}', email, 'Segunda', 'admin'
             FROM auth_accounts WHERE id = '{seed.AccountId}'
             """);
-        var state = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
+        var state = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
 
         var selected = await sessions.SelectTenantAsync(state!.SessionId, seed.AccountId, foreign.TenantId, Now, default);
         Assert.Equal(second, selected!.MembershipId);
@@ -368,8 +408,8 @@ public class SessionMigrationTests(MigrationTemplateFixture fixture) : IClassFix
         var sessions = Sessions(database);
         var tokens = Tokens(database);
         var seed = await SeedAsync(database);
-        var first = await sessions.CreateAsync(seed.AccountId, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
-        var second = await sessions.CreateAsync(seed.AccountId, Hash('2'), Now, Now.AddDays(7), null, default);
+        var first = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('1'), Now, Now.AddDays(7), seed.TenantId, default);
+        var second = await sessions.CreateAsync(seed.AccountId, InitialCredentialVersion, Hash('2'), Now, Now.AddDays(7), null, default);
         await tokens.IssueAsync(seed.AccountId, AccountTokenPurpose.ResetPassword, Hash('9'), Now, Now.AddMinutes(30), TimeSpan.Zero, default);
 
         // Vencido a los 30 minutos: no cambia nada.

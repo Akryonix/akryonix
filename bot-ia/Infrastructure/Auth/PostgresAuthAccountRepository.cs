@@ -13,8 +13,8 @@ namespace Akryonix.BotIa.Infrastructure.Auth;
 public sealed class PostgresAuthAccountRepository(NpgsqlDataSource dataSource) : IAuthAccountRepository
 {
     private const string FindByEmail = """
-        SELECT account_id, email, password_hash, email_verified_at, status
-        FROM auth_get_account_by_email(@email)
+        SELECT account_id, email, password_hash, email_verified_at, status, credential_version
+        FROM auth_get_login_account(@email)
         """;
 
     private const string FindSummary = """
@@ -50,7 +50,7 @@ public sealed class PostgresAuthAccountRepository(NpgsqlDataSource dataSource) :
             EmailAddress.Parse(reader.GetString(1)),
             reader.IsDBNull(2) ? null : PasswordHash.FromOpaque(reader.GetString(2)),
             reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
-            ParseAccountStatus(reader.GetString(4)));
+            ParseAccountStatus(reader.GetString(4))) with { CredentialVersion = reader.GetInt64(5) };
     }
 
     public async Task<AuthAccount?> FindSummaryByIdAsync(Guid accountId, CancellationToken cancellationToken)

@@ -103,7 +103,8 @@ public sealed class AuthenticationService(
         Guid? tenantId = memberships.Count == 1 ? memberships[0].TenantId : null;
         var refresh = OpaqueToken.Generate();
         var expiresAt = now.Add(options.SessionLifetime);
-        var state = await sessions.CreateAsync(account.Id, refresh.Hash, now, expiresAt, tenantId, cancellationToken);
+        var state = await sessions.CreateAsync(
+            account.Id, account.CredentialVersion, refresh.Hash, now, expiresAt, tenantId, cancellationToken);
         if (state is null)
         {
             return new LoginResult(LoginOutcome.InvalidCredentials, null);
@@ -248,5 +249,6 @@ public sealed class AuthenticationService(
         }
     }
 
-    private static AuthAccount WithoutCredential(AuthAccount account) => account with { PasswordHash = null };
+    private static AuthAccount WithoutCredential(AuthAccount account) =>
+        account with { PasswordHash = null, CredentialVersion = 0 };
 }

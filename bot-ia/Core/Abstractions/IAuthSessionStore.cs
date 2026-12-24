@@ -5,9 +5,10 @@ namespace Akryonix.BotIa.Core.Abstractions;
 /// <summary>Persistencia atómica de sesiones y refresh tokens rotativos (solo hashes de tokens).</summary>
 public interface IAuthSessionStore
 {
-    /// <summary>Crea la sesión y su primer refresh token; <c>null</c> si la cuenta o la membresía no son elegibles.</summary>
+    /// <summary>Crea la sesión con la versión de credencial verificada; <c>null</c> si cambió o si el acceso no es elegible.</summary>
     Task<SessionState?> CreateAsync(
         Guid accountId,
+        long credentialVersion,
         string refreshTokenHash,
         DateTimeOffset now,
         DateTimeOffset expiresAt,

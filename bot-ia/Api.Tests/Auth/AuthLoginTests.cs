@@ -3,12 +3,85 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using Akryonix.BotIa.Api.Tests.Auth;
+using Akryonix.BotIa.Api.Auth;
+using Akryonix.BotIa.Core.Abstractions;
+using Akryonix.BotIa.Core.Auth;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Akryonix.BotIa.Api.Tests;
 
 public class AuthLoginTests(CustomWebApplicationFactory factory) : IClassFixture<CustomWebApplicationFactory>
 {
     private static readonly Guid Sandbox = CustomWebApplicationFactory.SandboxTenantId;
+
+    private sealed class PausedPasswordHasher(IdentityAccountPasswordHasher inner) : IAccountPasswordHasher
+    {
+        public TaskCompletionSource Verified { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<PasswordHash> HashAsync(string password, CancellationToken cancellationToken) =>
+            inner.HashAsync(password, cancellationToken);
+
+        public async Task<bool> VerifyAsync(PasswordHash? stored, string password, CancellationToken cancellationToken)
+        {
+            var valid = await inner.VerifyAsync(stored, password, cancellationToken);
+            if (valid)
+            {
+                Verified.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return valid;
+        }
+    }
+
+    [Fact]
+    public async Task Login_PasswordResetAfterVerification_RejectsOldCredentialWithGenericUnauthorized()
+    {
+        var account = await factory.CreateAccountAsync(Sandbox);
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IAccountPasswordHasher>();
+            services.AddSingleton<IdentityAccountPasswordHasher>();
+            services.AddSingleton<PausedPasswordHasher>();
+            services.AddSingleton<IAccountPasswordHasher>(provider => provider.GetRequiredService<PausedPasswordHasher>());
+        }));
+        using var pausedClient = host.CreateClient();
+        using var client = factory.CreateClient();
+        var hasher = host.Services.GetRequiredService<PausedPasswordHasher>();
+
+        var pendingLogin = AuthApi.PostAsync(pausedClient, "/api/auth/login",
+            new { identifier = account.Email, password = account.Password });
+        const string newPassword = "contraseña-nueva-para-la-carrera";
+        try
+        {
+            await hasher.Verified.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            using var forgot = await AuthApi.PostAsync(client, "/api/auth/forgot-password", new { email = account.Email });
+            Assert.True(forgot.IsSuccessStatusCode);
+            var token = factory.Emails.Last(account.Email, AccountTokenPurpose.ResetPassword)!.Token;
+            using var reset = await AuthApi.PostAsync(client, "/api/auth/reset-password", new { token, password = newPassword });
+            Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        }
+        finally
+        {
+            hasher.Resume.TrySetResult();
+        }
+
+        using var rejected = await pendingLogin;
+        using var wrong = await AuthApi.PostAsync(client, "/api/auth/login",
+            new { identifier = account.Email, password = account.Password });
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal(await wrong.Content.ReadAsStringAsync(), await rejected.Content.ReadAsStringAsync());
+        Assert.Equal(0, await ApiAdminDatabase.ScalarAsync<long>(
+            "SELECT count(*) FROM auth_sessions WHERE account_id = @id", ("id", account.AccountId)));
+
+        using var current = await AuthApi.PostAsync(client, "/api/auth/login",
+            new { identifier = account.Email, password = newPassword });
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+    }
 
     [Fact]
     public async Task Login_CorrectPassword_AutoSelectsTheOnlyTenantAndReturnsNoStoreTokens()

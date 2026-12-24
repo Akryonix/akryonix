@@ -20,6 +20,7 @@ public class AuthenticationServiceTests
         public bool EmailConfigured { get; set; } = true;
         public List<PasswordHash?> VerifiedAgainst { get; } = [];
         public bool PasswordMatches { get; set; } = true;
+        public long CurrentCredentialVersion { get; set; } = 1;
         public Exception? ProvisionFailure { get; set; }
         public int Provisioned { get; set; }
     }
@@ -49,8 +50,13 @@ public class AuthenticationServiceTests
                 : throw f.ProvisionFailure;
         }
 
-        public Task<SessionState?> CreateAsync(Guid accountId, string refreshTokenHash, DateTimeOffset now, DateTimeOffset expiresAt, Guid? tenantId, CancellationToken cancellationToken)
+        public Task<SessionState?> CreateAsync(Guid accountId, long credentialVersion, string refreshTokenHash, DateTimeOffset now, DateTimeOffset expiresAt, Guid? tenantId, CancellationToken cancellationToken)
         {
+            if (credentialVersion != f.CurrentCredentialVersion)
+            {
+                return Task.FromResult<SessionState?>(null);
+            }
+
             f.Created.Add((refreshTokenHash, tenantId));
             var membership = f.Memberships.FirstOrDefault(m => m.TenantId == tenantId);
             return Task.FromResult<SessionState?>(new SessionState(Guid.NewGuid(), accountId, tenantId, membership?.MembershipId, 0));
@@ -98,7 +104,22 @@ public class AuthenticationServiceTests
     }
 
     private static AuthAccount Account(bool verified = true, AccountStatus status = AccountStatus.Active) =>
-        AuthAccount.Create(Guid.NewGuid(), EmailAddress.Parse("ana@example.com"), PasswordHash.FromOpaque("hash"), verified ? Now : null, status);
+        AuthAccount.Create(Guid.NewGuid(), EmailAddress.Parse("ana@example.com"), PasswordHash.FromOpaque("hash"), verified ? Now : null, status)
+            with { CredentialVersion = 1 };
+
+    [Fact]
+    public async Task LoginAsync_CredentialVersionChanged_ReturnsInvalidCredentials()
+    {
+        var (service, fakes) = Build();
+        fakes.Account = Account();
+        fakes.CurrentCredentialVersion = 2;
+
+        var result = await service.LoginAsync("ana@example.com", "x", Now, default);
+
+        Assert.Equal(LoginOutcome.InvalidCredentials, result.Outcome);
+        Assert.Null(result.Session);
+        Assert.Empty(fakes.Created);
+    }
 
     private static TenantMembership Membership(bool active = true, bool tenantActive = true, MembershipRole role = MembershipRole.Owner) =>
         TenantMembership.Create(Guid.NewGuid(), Guid.NewGuid(), "Negocio", tenantActive, role, active);
