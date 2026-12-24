@@ -18,7 +18,7 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
     private static readonly DateTimeOffset Start = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
 
     private readonly List<Guid> tenants = [];
-    private readonly List<string> emails = [];
+    private readonly List<Guid> accountIds = [];
     private Guid planId;
 
     private PostgresAuthAccountRepository Accounts => new(database.DataSource);
@@ -27,6 +27,8 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        _ = AdminDatabase.ApplicationConnectionString();
+        AdminDatabase.ValidateSameTarget(AdminDatabase.ConnectionString(), database.DataSource.ConnectionString);
         await using var connection = await database.DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("SELECT id FROM saas_plans WHERE code = 'starter'", connection);
         planId = (Guid)(await command.ExecuteScalarAsync())!;
@@ -36,7 +38,7 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
     {
         await AdminDatabase.ExecuteAsync(null, "DELETE FROM tenants WHERE id = ANY(@ids)", ("ids", tenants.ToArray()));
         await AdminDatabase.ExecuteAsync(
-            null, "DELETE FROM auth_accounts WHERE email_normalized = ANY(@emails)", ("emails", emails.ToArray()));
+            null, "DELETE FROM auth_accounts WHERE id = ANY(@ids)", ("ids", accountIds.ToArray()));
     }
 
     private static string Unique() => Guid.NewGuid().ToString("N")[..12];
@@ -49,7 +51,6 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
         PasswordHash? hash = null)
     {
         email ??= $"owner-{Unique()}@example.com";
-        emails.Add(email.Trim().ToLowerInvariant());
         return BusinessProvisioningRequest.Create(
             EmailAddress.Parse(email),
             hash ?? PasswordHash.FromOpaque("hash-opaco-de-prueba"),
@@ -70,6 +71,7 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
     {
         var result = await Provisioner.ProvisionAsync(request, CancellationToken.None);
         tenants.Add(result.TenantId);
+        accountIds.Add(result.AccountId);
         return result;
     }
 
@@ -153,6 +155,41 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DisposeAsync_FailedRegistrationWithExistingEmail_PreservesPreexistingAccount()
+    {
+        var existingAccountId = Guid.NewGuid();
+        var email = $"existente-{Unique()}@example.com";
+        await AdminDatabase.ExecuteAsync(
+            null,
+            "INSERT INTO auth_accounts (id, email, password_hash) VALUES (@id, @email, 'hash-existente')",
+            ("id", existingAccountId),
+            ("email", email));
+
+        try
+        {
+            var exception = await Assert.ThrowsAsync<AuthConflictException>(() =>
+                Provisioner.ProvisionAsync(NewRequest(email: email), CancellationToken.None));
+            Assert.Equal(AuthConflictReason.EmailAlreadyRegistered, exception.Reason);
+
+            await DisposeAsync();
+
+            Assert.Equal(
+                1,
+                await AdminDatabase.ScalarAsync<long>(
+                    null,
+                    "SELECT count(*) FROM auth_accounts WHERE id = @id",
+                    ("id", existingAccountId)));
+        }
+        finally
+        {
+            await AdminDatabase.ExecuteAsync(
+                null,
+                "DELETE FROM auth_accounts WHERE id = @id",
+                ("id", existingAccountId));
+        }
+    }
+
+    [Fact]
     public async Task ProvisionAsync_SlugConflict_RollsBackTheNewAccount()
     {
         var first = NewRequest();
@@ -210,6 +247,7 @@ public class AuthFoundationTests(DatabaseFixture database) : IAsyncLifetime
 
         var winners = outcomes.Where(o => o.Result is not null).ToArray();
         tenants.AddRange(winners.Select(w => w.Result!.TenantId));
+        accountIds.AddRange(winners.Select(w => w.Result!.AccountId));
         Assert.Single(winners);
         Assert.All(outcomes.Where(o => o.Conflict is not null), o => Assert.Equal(AuthConflictReason.EmailAlreadyRegistered, o.Conflict!.Reason));
         Assert.Equal(1, await AdminDatabase.ScalarAsync<long>(null, "SELECT count(*) FROM auth_accounts WHERE email_normalized = @e", ("e", email)));

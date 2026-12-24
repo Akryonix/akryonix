@@ -1,21 +1,26 @@
 using Npgsql;
+using Akryonix.BotIa.Infrastructure.Tests.Database;
 
 namespace Akryonix.BotIa.Infrastructure.Tests.Auth;
 
 /// <summary>
 /// Conexión administrativa SOLO para pruebas: crea bases aisladas, aplica migraciones y limpia cuentas globales,
-/// a las que el rol de aplicación no tiene acceso. Se configura con <c>AKRYONIX_TEST_ADMIN_DB</c> (cadena de la base
-/// de pruebas); por defecto usa el administrador del entorno local de Docker (contraseña de desarrollo).
+/// a las que el rol de aplicación no tiene acceso. Requiere <c>AKRYONIX_TEST_ADMIN_DB</c> con una cadena explícita
+/// hacia la base local de pruebas.
 /// </summary>
 internal static class AdminDatabase
 {
-    private const string DefaultConnectionString =
-        "Host=localhost;Port=5433;Database=akryonix;Username=postgres;Password=postgres_dev;Pooling=false";
-
     public static string ConnectionString(string? database = null)
     {
-        var builder = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("AKRYONIX_TEST_ADMIN_DB") ?? DefaultConnectionString)
+        var configured = Environment.GetEnvironmentVariable("AKRYONIX_TEST_ADMIN_DB");
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            throw new InvalidOperationException(
+                "Configura AKRYONIX_TEST_ADMIN_DB explícitamente para ejecutar las pruebas de autenticación.");
+        }
+
+        DatabaseFixture.ValidateLocalConnectionString(configured);
+        var builder = new NpgsqlConnectionStringBuilder(configured)
         {
             Pooling = false,
         };
@@ -28,14 +33,42 @@ internal static class AdminDatabase
     }
 
     /// <summary>Cadena del rol de aplicación (akryonix_api) hacia una base concreta.</summary>
-    public static string ApplicationConnectionString(string database)
+    public static string ApplicationConnectionString(string? database = null)
     {
-        var builder = new NpgsqlConnectionStringBuilder(ConnectionString(database))
+        var configured = Environment.GetEnvironmentVariable("AKRYONIX_TEST_DB");
+        if (string.IsNullOrWhiteSpace(configured))
         {
-            Username = "akryonix_api",
-            Password = Environment.GetEnvironmentVariable("AKRYONIX_API_PASSWORD") ?? "akryonix_api_dev",
-        };
+            throw new InvalidOperationException(
+                "Configura AKRYONIX_TEST_DB explícitamente para ejecutar las pruebas de autenticación.");
+        }
+
+        DatabaseFixture.ValidateLocalConnectionString(configured);
+        var builder = new NpgsqlConnectionStringBuilder(configured);
+        if (database is not null)
+        {
+            builder.Database = database;
+        }
+
         return builder.ConnectionString;
+    }
+
+    public static void ValidateSameTarget(string administrativeConnectionString, string applicationConnectionString)
+    {
+        DatabaseFixture.ValidateLocalConnectionString(administrativeConnectionString);
+        DatabaseFixture.ValidateLocalConnectionString(applicationConnectionString);
+        var administrative = new NpgsqlConnectionStringBuilder(administrativeConnectionString);
+        var application = new NpgsqlConnectionStringBuilder(applicationConnectionString);
+
+        if (!string.Equals(
+                DatabaseFixture.NormalizeHost(administrative.Host),
+                DatabaseFixture.NormalizeHost(application.Host),
+                StringComparison.Ordinal)
+            || administrative.Port != application.Port
+            || !string.Equals(administrative.Database, application.Database, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Las conexiones administrativa y de aplicación deben apuntar a la misma instancia y base PostgreSQL local.");
+        }
     }
 
     public static async Task<NpgsqlConnection> OpenAsync(string? database = null)

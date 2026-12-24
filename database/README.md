@@ -35,6 +35,14 @@ psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 
 En el entorno de pruebas en Railway la guía documenta [`infra/railway/init-db.sh`](../infra/railway/init-db.sh), que registra archivos aplicados en `akryonix_applied_sql` e incluye los seeds de desarrollo *(estado real de ejecución en Railway no verificado; ver [`docs/BACKEND_CONTEXT.md`](../docs/BACKEND_CONTEXT.md) §4)*. Las migraciones deben ejecutarse con un usuario administrador (por ejemplo `postgres` en local/Railway o un rol administrativo en servidor propio). `002` corre en una sola transacción: si algo falla, no se aplica nada.
 
+### Configuración local de pruebas de autenticación
+
+Las pruebas de autenticación requieren dos variables de entorno del proceso: `AKRYONIX_TEST_DB` para el rol de
+aplicación y `AKRYONIX_TEST_ADMIN_DB` para el rol que crea bases temporales y limpia identidades globales. Ambas
+cadenas deben apuntar al mismo host local, puerto y base; las conexiones remotas se rechazan antes de abrirse.
+Configura las credenciales locales solo en la sesión de terminal que ejecutará `dotnet test`; no las imprimas ni las
+guardes en archivos versionados.
+
 ---
 
 ## Roles de Base de Datos
