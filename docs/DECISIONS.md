@@ -13,12 +13,12 @@ Fuente única sobre el estado de decisiones de negocio/arquitectura, confirmacio
 | Base-01 (`AGENTS.md §7.1`) | Traspaso a humano | Tres motivos: pedido de asesor, palabra clave o exceso de turnos sin resolver (`handoff_rules`: `{"keywords": [...], "max_bot_turns": 10}`). En pruebas del Sandbox avisa a `Telegram:AdminUserIds`. | Regla definida; flujo automático y panel pendientes. |
 | Base-02 (`AGENTS.md §7.1`) | Detección de leads | La IA detecta intención de compra (precios, disponibilidad o cómo pagar) y captura nombre, teléfono, producto de interés y cantidad. | Pendiente de implementación y definición de etapas/valores. |
 | Base-03 (`AGENTS.md §7.1`) | Varios países | Un número (canal) y un bot por país (una zona horaria IANA por bot; ver [`BOTIA_BUSINESS_RULES.md`](BOTIA_BUSINESS_RULES.md) §2.5). | Soportado por modelo `bot_configs`. |
-| Base-04 (`AGENTS.md §7.1`) | Login del panel | Requisito aprobado asignado al dueño del frontend (**Manuel**): correo/contraseña y Google en Next.js; la `Api` validará el token y extraerá usuario y tenant. Solo el `owner` configura su bot (complementado por `ACR-DEC-013` para verificación de pagos). | Estado real de implementación en Next.js **no verificado**; esquema base listo; formato de token y validación en la `Api` pendientes. |
+| Base-04 (`AGENTS.md §7.1`) | Login del panel | **Reemplazada por `ACR-DEC-014`** (2026-12-23): la autenticación, el registro, OAuth y la autorización pertenecen a la `Api` .NET, no a Next.js. Se conserva que solo el `owner` configura su bot (complementado por `ACR-DEC-013`). | Superada. Fundación de identidad y persistencia en la migración `009` (`ACR-INT-B2.1`); endpoints, JWT y Google pendientes de tareas posteriores. |
 | Base-05 (`AGENTS.md §7.1`) | Pruebas piloto | El equipo prueba como cliente por Telegram en Railway sin clientes reales. | Operativo en entorno de pruebas Railway. |
 
 ---
 
-## 2. Nuevas decisiones y confirmaciones operativas (`ACR-DEC-001` a `ACR-DEC-013`)
+## 2. Nuevas decisiones y confirmaciones operativas (`ACR-DEC-001` a `ACR-DEC-014`)
 
 ### `ACR-DEC-001` — Rotación de credenciales *(Confirmación operativa)*
 - **Tipo:** Confirmación operativa reportada por el dueño del backend (no evidencia verificada de forma independiente).
@@ -75,6 +75,18 @@ Fuente única sobre el estado de decisiones de negocio/arquitectura, confirmacio
 - **Decisión:** Solo el dueño (`owner`) y los empleados con permiso explícito de verificación de pagos pueden verificar pagos.
 - **Pendiente:** Modelo completo de roles y permisos.
 
+### `ACR-DEC-014` — Autenticación y cuentas multiempresa *(Aprobada por Jesús; implementación por fases)*
+- **Titularidad:** .NET (`Api`) es dueña de la autenticación, el registro, OAuth y la autorización. Next.js consume la API y **no** se conecta a PostgreSQL. Reemplaza a `Base-04`.
+- **Métodos:** correo y contraseña, y Google. El teléfono es dato de contacto, **no** identificador de acceso.
+- **Verificación:** el correo debe estar verificado antes de acceder al panel.
+- **Sesiones:** JWT de acceso de **15 minutos**; sesiones de refresco rotativas de **7 días**.
+- **Recuperación:** restablecimiento de contraseña por correo.
+- **Registro público:** **deshabilitado durante el piloto**.
+- **Multiempresa:** una cuenta global puede pertenecer a varios negocios, con una membresía por cuenta y negocio. Roles por negocio: `owner`, `admin` y `user` (empleado). Solo el `owner` configura los bots.
+- **Pagos:** el permiso de verificación de pagos sigue siendo una capacidad independiente del negocio (`ACR-DEC-013`) y no se concede automáticamente a todo el personal.
+- **Sin definir (no inventar):** planes comerciales, precios, duración de pruebas y permisos adicionales de empleados.
+- **Estado técnico:** la migración `009` y los repositorios de `Core/Auth` e `Infrastructure/Auth` (`ACR-INT-B2.1`) implementan solo la identidad global y las membresías. JWT, endpoints, Google, correo y reemplazo del `X-Api-Key` provisional siguen pendientes.
+
 ### `ACR-F2-A4` — Recepción de webhooks de Telegram *(Implementada; pendiente de revisión del dueño)*
 - **Diseño implementado:** `POST /webhooks/telegram/{externalAccountId}`, fuera de `/api` (no usa `X-Api-Key`). Cada cuenta se autentica con su propio secreto en `X-Telegram-Bot-Api-Secret-Token`, comparado en tiempo constante; no existe un secreto global. Las cuentas se configuran como vínculos indexados `Telegram:Webhook:Accounts:{n}:{ExternalAccountId|Secret}` y se resuelven con igualdad ordinal sensible a mayúsculas. Identificadores duplicados, secretos compartidos o vínculos malformados invalidan toda la configuración; los secretos admiten de 1 a 256 letras ASCII, números, `_` o `-`. No existe compatibilidad con las claves anteriores por nombre de cuenta. Deshabilitado por defecto (`Telegram:Webhook:Enabled`).
 - **Persistencia:** el tenant y el canal salen de `resolve_channel_tenant` (nunca del JSON) y se confirman dentro de `TenantTransaction`. El evento (`webhook_events`, deduplicado por `uq_webhook_events_dedupe`) y un job `process_webhook_event` que solo referencia el evento se guardan en una única transacción; los duplicados se reconocen con 200 sin crear otro job.
@@ -107,9 +119,9 @@ Todo diseño derivado de las decisiones anteriores debe respetar los 7 invariant
 
 Los siguientes puntos requieren definición explícita antes de cualquier diseño SQL o implementación en código:
 
-1. **Autenticación del panel:** formato del token de Next.js y cómo lo valida la `Api` (acordar con Manuel; preservado de `AGENTS.md §7.2`).
-2. **Propiedad multi-negocio:** soporte y reglas de *multi-business ownership*.
-3. **Roles y permisos:** modelo completo de roles y permisos de empleados (incluyendo permisos de verificación de pagos de `ACR-DEC-013`).
+1. **Autenticación del panel:** resuelta en lo aprobado por `ACR-DEC-014` (la `Api` emite y valida los tokens). Pendiente: claims exactos del JWT, almacenamiento de refresco en el cliente, política de contraseñas y proveedor de correo.
+2. **Propiedad multi-negocio:** soporte de una cuenta en varios negocios aprobado en `ACR-DEC-014`. Pendiente: transferencia de propiedad, límites por plan y eliminación de membresías.
+3. **Roles y permisos:** los roles `owner`, `admin` y `user` están aprobados en `ACR-DEC-014`. Pendiente: el modelo completo de permisos de empleados (incluyendo permisos de verificación de pagos de `ACR-DEC-013`).
 4. **Cuenta de Meta Business:** quién la crea, con qué número y quién verifica el negocio (preservado de `AGENTS.md §7.2`).
 5. **Infraestructura de producción:** definición del servidor propio de producción (DigitalOcean u otro; preservado de `AGENTS.md §7.2`).
 6. **Migración de configuración en Railway:** verificar la fecha límite reportada (**1 de enero de 2027**), el despliegue actual (versión de PostgreSQL y nombres de servicios) y definir la estrategia de migración/acción del dueño.
