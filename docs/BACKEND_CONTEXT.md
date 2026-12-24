@@ -73,6 +73,7 @@ Sandbox.Telegram ──► Infrastructure ──► Core
     - Recurso: `PUT /api/tenants/{tenantId:guid}/products/{productId:guid}` (`UpdateProduct`)
   - Middleware `ApiKeyMiddleware` (`X-Api-Key`), CORS (`Cors:AllowedOrigins`) y `/openapi/v1.json`.
 - **Sandbox:** `SandboxRunner` y `AdminConfigurator` funcionando sobre Telegram long polling.
+- **Fundación de autenticación (`ACR-INT-B2.1`, `ACR-DEC-014`):** `Core/Auth` (`EmailAddress`, `PasswordHash` opaco y no serializable, `AuthAccount`, `TenantMembership`, `MembershipAuthorization`, `BusinessProvisioningRequest`) y `Infrastructure/Auth` (`PostgresAuthAccountRepository`, `PostgresBusinessProvisioner`) sobre la migración `009`. Sin endpoints, JWT, Google, correo ni cambio del `X-Api-Key` provisional; el aprovisionamiento es interno.
 
 ### Planificado (NO implementado aún en código)
 - Webhooks de Meta (validación de firma, registro en `webhook_events`, encolado de `jobs`) y worker en segundo plano (`claim_next_job`, `release_stale_jobs`).
@@ -81,7 +82,7 @@ Sandbox.Telegram ──► Infrastructure ──► Core
 - Registro de pedidos, control de stock/descuentos, configuración de métodos de pago y verificación manual de pagos (`ACR-DEC-004` a `ACR-DEC-013`).
 - Resiliencia de IA con modelos de respaldo y respuestas predefinidas (`ACR-DEC-003`).
 - Configuración dinámica por negocio en PostgreSQL (`ACR-DEC-005`).
-- Validación de tokens de autenticación del panel Next.js (en reemplazo de `X-Api-Key`).
+- Endpoints de autenticación, emisión/validación de JWT (15 min) y sesiones de refresco (7 días), Google, verificación y recuperación por correo (en reemplazo de `X-Api-Key`; ver `ACR-DEC-014`).
 
 ---
 

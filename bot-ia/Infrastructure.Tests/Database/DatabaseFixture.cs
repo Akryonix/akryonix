@@ -17,6 +17,7 @@ public sealed class DatabaseFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         var connectionString = Environment.GetEnvironmentVariable("AKRYONIX_TEST_DB") ?? DefaultConnectionString;
+        ValidateLocalConnectionString(connectionString);
         DataSource = NpgsqlDataSource.Create(connectionString);
 
         try
@@ -33,4 +34,24 @@ public sealed class DatabaseFixture : IAsyncLifetime
     }
 
     public async Task DisposeAsync() => await DataSource.DisposeAsync();
+
+    internal static void ValidateLocalConnectionString(string connectionString)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(connectionString);
+        var hosts = (builder.Host ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (hosts.Length == 0 || hosts.Any(host => !IsLoopbackHost(host)))
+        {
+            throw new InvalidOperationException(
+                "Las pruebas de integración solo pueden conectarse a PostgreSQL local.");
+        }
+    }
+
+    internal static string NormalizeHost(string? host) => (host ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "localhost" or "127.0.0.1" or "::1" or "[::1]" => "loopback",
+        var value => value,
+    };
+
+    private static bool IsLoopbackHost(string host) => NormalizeHost(host) == "loopback";
 }

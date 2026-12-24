@@ -15,6 +15,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/006_telegram_outbound_deliveries.sql`](migrations/006_telegram_outbound_deliveries.sql) — tabla `telegram_outbound_deliveries`: estado durable de entrega de respuestas salientes de Telegram (`pending`, `sending`, `sent`, `failed`, `uncertain`, `suppressed`), con clave única `(tenant_id, outbound_message_id)`, RLS, `UNIQUE (tenant_id, id)` adicional en `telegram_inbound_processing` y FK compuestas por tenant.
   * [`database/migrations/007_restricted_job_claim.sql`](migrations/007_restricted_job_claim.sql) — función `claim_next_job_restricted(producto, tipos, tenants)` (`SECURITY DEFINER`, `search_path` fijo, `EXECUTE` solo para `akryonix_app`): reclama con `FOR UPDATE SKIP LOCKED` únicamente jobs de los tipos y tenants piloto indicados (solo `process_webhook_event`, `process_inbound_message` y `send_outbound_message`). No modifica `claim_next_job`.
   * [`database/migrations/008_user_and_catalog_alignment.sql`](migrations/008_user_and_catalog_alignment.sql) — añade `users.phone`/`country` opcionales y la clasificación canónica `products.item_type` (`product`/`service`); conserva el stock físico, normaliza el stock de servicios a cero y mantiene `attributes.item_type` por compatibilidad.
+  * [`database/migrations/009_authentication_foundation.sql`](migrations/009_authentication_foundation.sql) — identidad global `auth_accounts` (correo normalizado único, contraseña opaca, verificación y estado) separada de las membresías `users` (columna `account_id`, una membresía por cuenta y negocio, rol y estado por negocio). Conserva `users.id`/`tenant_id` y las FKs compuestas, mueve las contraseñas heredadas a la cuenta, deja sin vincular (no autenticables) las membresías sin correo válido y aborta sin cambios si hay correos normalizados ambiguos. Sin acceso directo del rol de aplicación a `auth_accounts`: solo funciones `SECURITY DEFINER` (`auth_get_account_by_email`, `auth_list_account_memberships`, `auth_resolve_membership`, `auth_provision_business_owner`). Retira el `EXECUTE` de las funciones `auth_find_*` heredadas.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -28,10 +29,19 @@ psql "$DATABASE_URL" -f database/migrations/005_telegram_inbound_processing.sql
 psql "$DATABASE_URL" -f database/migrations/006_telegram_outbound_deliveries.sql
 psql "$DATABASE_URL" -f database/migrations/007_restricted_job_claim.sql
 psql "$DATABASE_URL" -f database/migrations/008_user_and_catalog_alignment.sql
+psql "$DATABASE_URL" -f database/migrations/009_authentication_foundation.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
 En el entorno de pruebas en Railway la guía documenta [`infra/railway/init-db.sh`](../infra/railway/init-db.sh), que registra archivos aplicados en `akryonix_applied_sql` e incluye los seeds de desarrollo *(estado real de ejecución en Railway no verificado; ver [`docs/BACKEND_CONTEXT.md`](../docs/BACKEND_CONTEXT.md) §4)*. Las migraciones deben ejecutarse con un usuario administrador (por ejemplo `postgres` en local/Railway o un rol administrativo en servidor propio). `002` corre en una sola transacción: si algo falla, no se aplica nada.
+
+### Configuración local de pruebas de autenticación
+
+Las pruebas de autenticación requieren dos variables de entorno del proceso: `AKRYONIX_TEST_DB` para el rol de
+aplicación y `AKRYONIX_TEST_ADMIN_DB` para el rol que crea bases temporales y limpia identidades globales. Ambas
+cadenas deben apuntar al mismo host local, puerto y base; las conexiones remotas se rechazan antes de abrirse.
+Configura las credenciales locales solo en la sesión de terminal que ejecutará `dotnet test`; no las imprimas ni las
+guardes en archivos versionados.
 
 ---
 
@@ -108,6 +118,7 @@ Akryonix utiliza un modelo de **Base de Datos Compartida + Esquema Compartido (P
 
 * **Autenticación Email + OAuth (Google / Facebook):** *(esquema y funciones creados; integración de aplicación pendiente)*
   * `users.email` es único a nivel global **sin distinguir mayúsculas** (índice único `uq_users_email_lower` sobre `LOWER(email)`) y `users.password_hash` es *nullable* para permitir registro/login sin contraseña vía OAuth.
+  * **Desde la migración 009**, la identidad vive en `auth_accounts` (`email_normalized` único sin distinguir mayúsculas; única fuente de `password_hash`, verificación y estado) y `users` es la membresía por negocio: `UNIQUE (tenant_id, lower(email))`, `UNIQUE (account_id, tenant_id)` y un `CHECK` que impide que una membresía vinculada conserve `password_hash`. `users.password_hash`, `users.email_verified` y las funciones `auth_find_*` son heredados y no autoritativos. Una membresía con `account_id` nulo no puede autenticarse.
   * `users.phone` y `users.country` son opcionales; no participan en autenticación ni tienen restricciones de unicidad.
   * `user_identities` almacena los proveedores vinculados (`'google'`, `'facebook'`) con restricción `UNIQUE (provider, provider_user_id)` y `UNIQUE (user_id, provider)`, permitiendo que un mismo usuario vincule ambos botones sin duplicar cuentas.
   * `user_sessions` guarda el hash del *refresh token* de cada sesión del dashboard (con `revoked_at` para cerrar sesiones).
