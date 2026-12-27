@@ -166,9 +166,31 @@ Contraseñas: de 15 a 256 caracteres, sin reglas de composición, sin truncamien
 | `Auth:Google:Enabled` | `false` por defecto. Con `false`, o sin `ClientId` válido, todas las rutas de Google responden `503` (falla cerrado). |
 | `Auth:Google:ClientId` | Client ID de OAuth web de Google (no es secreto; vacío por defecto, sin espacios, ≤256). Es la única audiencia aceptada. |
 
-Correo: **no hay proveedor aprobado ni conectado**. Registro, `resend-verification` y
-`forgot-password` fallan cerrados con `503` hasta que se registre una implementación de
-`IAuthEmailSender`. No se debe asumir que hay entrega real de correos.
+### Correo transaccional (`ACR-INT-B2.4`)
+
+| Clave | Descripción |
+| --- | --- |
+| `Auth:Email:Enabled` | `false` por defecto. |
+| `Auth:Email:Provider` | `resend`, único proveedor admitido. |
+| `Auth:Email:From` | Dirección remitente de un dominio verificado en Resend. Configurar fuera de Git. |
+| `Auth:Email:VerificationUrl`, `Auth:Email:ResetPasswordUrl` | Páginas HTTPS del frontend de confianza, con nombre de dominio y sin credenciales, consulta ni fragmento. Los destinos se fijan en la configuración del servidor. |
+| `Auth:Email:TimeoutSeconds` | Plazo por solicitud, de 1 a 30 segundos (10 por defecto). |
+| `Auth:Email:Resend:ApiKey` | Secreto, mediante user-secrets o `Auth__Email__Resend__ApiKey`. |
+
+Antes de habilitar el correo, configura remitente, credencial y destinos en el entorno y desactiva el
+seguimiento de clics del dominio de envío en Resend para evitar la reescritura de enlaces de autenticación.
+Si el correo está deshabilitado o la configuración es inválida, `resend-verification` y `forgot-password`
+devuelven el mismo `503` antes de buscar una cuenta. El registro requiere su propia habilitación y sigue
+deshabilitado por defecto. Con correo configurado, el `202` público expresa aceptación de la solicitud,
+incluso si el proveedor falla. La aceptación de Resend tampoco confirma la entrega. No hay reintentos del
+proveedor desde la aplicación. Una emisión ya persistida conserva el intervalo mínimo y su vencimiento
+aunque falle el envío. La llamada usa el [endpoint fijo de Resend](https://resend.com/docs/api-reference/emails/send-email).
+
+Al abrir el enlace, el frontend debe leer `#token=…` desde `window.location.hash`, quitar el fragmento de
+la barra de direcciones mediante `history.replaceState` y mantener el token en memoria hasta enviar la
+solicitud correspondiente por el BFF con la protección CSRF habitual. El BFF remite el token en el cuerpo
+JSON a `POST /api/auth/verify-email` o, junto a la contraseña nueva, a `POST /api/auth/reset-password`.
+Evitar query strings, registros, analítica o almacenamiento persistente para esos valores.
 
 ### Google (`ACR-INT-B2.3`, política del piloto en `ACR-DEC-014`)
 

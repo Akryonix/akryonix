@@ -4,7 +4,7 @@ using Akryonix.BotIa.Core.Auth;
 namespace Akryonix.BotIa.Api.Auth;
 
 /// <summary>
-/// Remitente por defecto: no hay proveedor de correo aprobado ni conectado, así que las funciones que dependen
+/// Remitente por defecto cuando el proveedor está deshabilitado o mal configurado. Las funciones que dependen
 /// del correo fallan cerradas (HTTP 503) en lugar de simular una entrega.
 /// </summary>
 public sealed class UnconfiguredAuthEmailSender : IAuthEmailSender

@@ -257,7 +257,15 @@ public sealed class AuthenticationService(
             accountId, purpose, token.Hash, now, expiresAt, options.MinimumIssueInterval, cancellationToken);
         if (issued)
         {
-            await emailSender.SendAsync(new AuthEmailMessage(email, purpose, token.Reveal(), expiresAt), cancellationToken);
+            try
+            {
+                await emailSender.SendAsync(new AuthEmailMessage(email, purpose, token.Reveal(), expiresAt), cancellationToken);
+            }
+            catch (AuthEmailUnavailableException)
+            {
+                // El proveedor registra el fallo sin datos sensibles. La respuesta pública sigue siendo genérica.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
         }
     }
 

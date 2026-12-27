@@ -18,6 +18,8 @@ public class AuthenticationServiceTests
         public bool ResetResult { get; set; } = true;
         public List<AuthEmailMessage> Emails { get; } = [];
         public bool EmailConfigured { get; set; } = true;
+        public Exception? EmailFailure { get; set; }
+        public Exception? LookupFailure { get; set; }
         public List<PasswordHash?> VerifiedAgainst { get; } = [];
         public bool PasswordMatches { get; set; } = true;
         public long CurrentCredentialVersion { get; set; } = 1;
@@ -31,7 +33,8 @@ public class AuthenticationServiceTests
         public bool IsConfigured => f.EmailConfigured;
 
         public Task<AuthAccount?> FindByEmailAsync(EmailAddress email, CancellationToken cancellationToken) =>
-            Task.FromResult(f.Account is not null && f.Account.Email == email ? f.Account : null);
+            f.LookupFailure is { } failure ? throw failure
+                : Task.FromResult(f.Account is not null && f.Account.Email == email ? f.Account : null);
 
         public Task<AuthAccount?> FindSummaryByIdAsync(Guid accountId, CancellationToken cancellationToken) =>
             Task.FromResult(f.Account is { } a && a.Id == accountId ? a with { PasswordHash = null } : null);
@@ -92,7 +95,7 @@ public class AuthenticationServiceTests
         public Task SendAsync(AuthEmailMessage message, CancellationToken cancellationToken)
         {
             f.Emails.Add(message);
-            return Task.CompletedTask;
+            return f.EmailFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
         }
     }
 
@@ -106,6 +109,57 @@ public class AuthenticationServiceTests
     private static AuthAccount Account(bool verified = true, AccountStatus status = AccountStatus.Active) =>
         AuthAccount.Create(Guid.NewGuid(), EmailAddress.Parse("ana@example.com"), PasswordHash.FromOpaque("hash"), verified ? Now : null, status)
             with { CredentialVersion = 1 };
+
+    [Fact]
+    public async Task ForgotPassword_DeliveryUnavailable_CompletesWithGenericOutcome()
+    {
+        var (service, fakes) = Build();
+        fakes.Account = Account();
+        fakes.EmailFailure = new AuthEmailUnavailableException("Proveedor no disponible.");
+        await service.ForgotPasswordAsync(fakes.Account.Email, Now, CancellationToken.None);
+        Assert.Single(fakes.Emails);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_Unconfigured_StopsBeforeAccountLookup()
+    {
+        var (service, fakes) = Build();
+        fakes.EmailConfigured = false;
+        fakes.LookupFailure = new InvalidOperationException();
+        await Assert.ThrowsAsync<AuthEmailUnavailableException>(() =>
+            service.ForgotPasswordAsync(Account().Email, Now, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ForgotPassword_UnexpectedFailure_Propagates(bool lookup)
+    {
+        var (service, fakes) = Build();
+        fakes.Account = Account();
+        var failure = new InvalidOperationException();
+        if (lookup)
+        {
+            fakes.LookupFailure = failure;
+        }
+        else
+        {
+            fakes.EmailFailure = failure;
+        }
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ForgotPasswordAsync(fakes.Account.Email, Now, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task ForgotPassword_CanceledDelivery_Propagates()
+    {
+        var (service, fakes) = Build();
+        fakes.Account = Account();
+        fakes.EmailFailure = new OperationCanceledException();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ForgotPasswordAsync(fakes.Account.Email, Now, CancellationToken.None));
+    }
 
     [Fact]
     public async Task LoginAsync_CredentialVersionChanged_ReturnsInvalidCredentials()

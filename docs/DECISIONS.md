@@ -95,7 +95,8 @@ Fuente única sobre el estado de decisiones de negocio/arquitectura, confirmacio
   * Máximo una identidad de Google por cuenta, única globalmente. Sin desvinculación ni otros proveedores en esta fase. Las identidades heredadas de `user_identities` no se migran ni se vinculan.
   * Desafíos de un solo uso (nonce aleatorio e identificador opaco, solo hashes en base) con vigencia de 5 minutos; los de vinculación quedan atados a la cuenta y a la sesión.
   * Deshabilitado por defecto (`Auth:Google:Enabled=false`, `Auth:Google:ClientId` vacío); falla cerrado.
-  * Pendiente: configuración real de Google Cloud y del cliente (Manuel/Jesús), proveedor de correo real (no elegido ni conectado: las funciones por correo fallan cerradas con 503), plan y período comerciales del registro (sin valores por defecto), invitaciones y permisos detallados de empleados.
+  * Pendiente: configuración real de Google Cloud y del cliente (Manuel/Jesús), plan y período comerciales del registro (sin valores por defecto), invitaciones y permisos detallados de empleados.
+- **Correo transaccional (`ACR-INT-B2.4`, aprobado por Jesús):** Resend es el primer proveedor para verificar correo y recuperar contraseñas. Está deshabilitado por defecto y requiere remitente, credencial y destinos HTTPS configurados por el operador. Los tokens van en el fragmento y el BFF los remite en el cuerpo de la solicitud. Un fallo esperado de envío conserva la respuesta pública genérica. La activación y la entrega real quedan pendientes de configuración operativa. El registro público sigue deshabilitado.
 
 ### `ACR-F2-A4` — Recepción de webhooks de Telegram *(Implementada; pendiente de revisión del dueño)*
 - **Diseño implementado:** `POST /webhooks/telegram/{externalAccountId}`, fuera de `/api` (no usa `X-Api-Key`). Cada cuenta se autentica con su propio secreto en `X-Telegram-Bot-Api-Secret-Token`, comparado en tiempo constante; no existe un secreto global. Las cuentas se configuran como vínculos indexados `Telegram:Webhook:Accounts:{n}:{ExternalAccountId|Secret}` y se resuelven con igualdad ordinal sensible a mayúsculas. Identificadores duplicados, secretos compartidos o vínculos malformados invalidan toda la configuración; los secretos admiten de 1 a 256 letras ASCII, números, `_` o `-`. No existe compatibilidad con las claves anteriores por nombre de cuenta. Deshabilitado por defecto (`Telegram:Webhook:Enabled`).
@@ -129,7 +130,7 @@ Todo diseño derivado de las decisiones anteriores debe respetar los 7 invariant
 
 Los siguientes puntos requieren definición explícita antes de cualquier diseño SQL o implementación en código:
 
-1. **Autenticación del panel:** resuelta en lo aprobado por `ACR-DEC-014` y el contrato `ACR-INT-B2.2` (la `Api` emite y valida los tokens; claims y política de contraseñas implementados). Pendiente: proveedor de correo, Google (`B2.3`) y la implementación del BFF de Next.js (cookies HttpOnly + CSRF) en `web/`.
+1. **Autenticación del panel:** la `Api` emite y valida los tokens según `ACR-DEC-014`. Quedan pendientes la configuración operativa de Google y Resend y la implementación del BFF de Next.js (cookies HttpOnly + CSRF) en `web/`.
 2. **Propiedad multi-negocio:** soporte de una cuenta en varios negocios aprobado en `ACR-DEC-014`. Pendiente: transferencia de propiedad, límites por plan y eliminación de membresías.
 3. **Roles y permisos:** los roles `owner`, `admin` y `user` están aprobados en `ACR-DEC-014`. Pendiente: el modelo completo de permisos de empleados (incluyendo permisos de verificación de pagos de `ACR-DEC-013`).
 4. **Cuenta de Meta Business:** quién la crea, con qué número y quién verifica el negocio (preservado de `AGENTS.md §7.2`).
