@@ -30,14 +30,20 @@ public class AuthGoogleTests(CustomWebApplicationFactory factory) : IClassFixtur
 
     private sealed record Challenge(string Id, string Nonce);
 
-    private static async Task<Challenge> NewChallengeAsync(HttpClient client, string path = "/api/auth/google/challenge", string? bearer = null)
+    private Task<Challenge> NewChallengeAsync(HttpClient client, string path = "/api/auth/google/challenge", string? bearer = null) =>
+        NewChallengeAsync(factory, client, path, bearer);
+
+    /// <summary>Pide un desafío y lo registra en la fábrica dueña, para que solo su limpieza lo borre.</summary>
+    private static async Task<Challenge> NewChallengeAsync(CustomWebApplicationFactory owner, HttpClient client, string path = "/api/auth/google/challenge", string? bearer = null)
     {
         var response = await AuthApi.PostAsync(client, path, bearer: bearer);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString());
         using var body = await AuthApi.ReadAsync(response);
         Assert.Equal(300, body.RootElement.GetProperty("expires_in").GetInt32());
-        return new Challenge(body.RootElement.GetProperty("challenge_id").GetString()!, body.RootElement.GetProperty("nonce").GetString()!);
+        var id = body.RootElement.GetProperty("challenge_id").GetString()!;
+        owner.TrackGoogleChallenge(id);
+        return new Challenge(id, body.RootElement.GetProperty("nonce").GetString()!);
     }
 
     private static string NewSubject() => $"google-sub-{Guid.NewGuid():N}";
@@ -74,6 +80,57 @@ public class AuthGoogleTests(CustomWebApplicationFactory factory) : IClassFixtur
 
         Assert.Equal(0, await ApiAdminDatabase.ScalarAsync<long>(
             "SELECT count(*) FROM auth_google_challenges WHERE created_at >= NOW() - INTERVAL '1 second' AND purpose = 'login' AND FALSE"));
+    }
+
+    [Fact]
+    public async Task FactoryCleanup_DeletesOnlyItsOwnChallenges_EvenIfOthersAreConsumedOrExpired()
+    {
+        var first = new CustomWebApplicationFactory();
+        var second = new CustomWebApplicationFactory();
+        var secondDisposed = false;
+        try
+        {
+            string Hex(string id) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id))).ToLowerInvariant();
+            Task<long> Count(string id) => ApiAdminDatabase.ScalarAsync<long>(
+                "SELECT count(*) FROM auth_google_challenges WHERE challenge_hash = @h", ("h", Hex(id)));
+            WebApplicationFactory<Program> Host(WebApplicationFactory<Program> f) => f.WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Auth:Google:Enabled"] = "true",
+                    ["Auth:Google:ClientId"] = "cliente-de-prueba.apps.googleusercontent.com",
+                })));
+
+            await using var firstHost = Host(first);
+            await using var secondHost = Host(second);
+            using var firstClient = firstHost.CreateClient();
+            using var secondClient = secondHost.CreateClient();
+            var mine = await NewChallengeAsync(first, firstClient);
+            var consumed = await NewChallengeAsync(second, secondClient);
+            var expired = await NewChallengeAsync(second, secondClient);
+            await ApiAdminDatabase.ExecuteAsync(
+                "UPDATE auth_google_challenges SET consumed_at = NOW() WHERE challenge_hash = @h", ("h", Hex(consumed.Id)));
+            await ApiAdminDatabase.ExecuteAsync(
+                "UPDATE auth_google_challenges SET created_at = created_at - INTERVAL '10 minutes', expires_at = expires_at - INTERVAL '10 minutes' WHERE challenge_hash = @h", ("h", Hex(expired.Id)));
+
+            first.Dispose();
+
+            Assert.Equal(0, await Count(mine.Id));
+            Assert.Equal(1, await Count(consumed.Id));
+            Assert.Equal(1, await Count(expired.Id));
+
+            second.Dispose();
+            secondDisposed = true;
+            Assert.Equal(0, await Count(consumed.Id));
+            Assert.Equal(0, await Count(expired.Id));
+        }
+        finally
+        {
+            first.Dispose();
+            if (!secondDisposed)
+            {
+                second.Dispose();
+            }
+        }
     }
 
     [Fact]

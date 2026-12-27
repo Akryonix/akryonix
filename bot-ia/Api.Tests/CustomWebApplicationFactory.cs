@@ -41,6 +41,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     private readonly ConcurrentBag<Guid> accounts = [];
     private readonly ConcurrentBag<Guid> tenants = [];
     private readonly ConcurrentBag<string> registeredEmails = [];
+    private readonly ConcurrentBag<string> googleChallengeHashes = [];
     private readonly ConcurrentDictionary<Guid, Lazy<Task<AuthenticationHeaderValue>>> owners = new();
 
     /// <summary>Remitente falso compartido por todos los hosts derivados de esta fábrica.</summary>
@@ -48,8 +49,6 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
     /// <summary>Validador de Google falso compartido por los hosts derivados.</summary>
     public FakeGoogleIdTokenValidator Google { get; } = new();
-
-    private readonly DateTimeOffset startedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -171,6 +170,11 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Registra un correo creado por el endpoint de registro para limpiarlo al terminar.</summary>
+    /// <summary>Registra el desafío de Google emitido a esta fábrica; solo su hash exacto se borrará al liberarla.</summary>
+    public void TrackGoogleChallenge(string challengeId) =>
+        googleChallengeHashes.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(challengeId))).ToLowerInvariant());
+
     public void TrackRegistration(string email) => registeredEmails.Add(email.ToLowerInvariant());
 
     /// <summary>Identificador de un plan existente para pruebas de registro.</summary>
@@ -198,9 +202,14 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     /// <summary>Elimina únicamente lo creado por esta fábrica: membresías, cuentas y negocios de registro de prueba.</summary>
     private async Task CleanupAsync()
     {
-        // Desafíos de inicio de sesión (sin cuenta) creados por las pruebas de esta fábrica.
-        await ApiAdminDatabase.ExecuteAsync(
-            "DELETE FROM auth_google_challenges WHERE purpose = 'login' AND created_at >= @since AND (consumed_at IS NOT NULL OR expires_at < NOW())", ("since", startedAt.AddMinutes(-10))); // margen: algunas pruebas envejecen el desafío; solo se borran los ya usados o vencidos para no afectar pruebas concurrentes de otras clases
+        // Solo los desafíos de Google que esta fábrica registró (hash exacto); nunca por filtros de tiempo o estado.
+        var hashes = googleChallengeHashes.Distinct().ToArray();
+        if (hashes.Length > 0)
+        {
+            await ApiAdminDatabase.ExecuteAsync(
+                "DELETE FROM auth_google_challenges WHERE challenge_hash = ANY(@hashes)", ("hashes", hashes));
+        }
+
 
         foreach (var email in registeredEmails)
         {
