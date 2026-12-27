@@ -15,6 +15,7 @@ public static class AuthRateLimiting
     public const string Verify = "auth-verify";
     public const string Recovery = "auth-recovery";
     public const string Refresh = "auth-refresh";
+    public const string Google = "auth-google";
 
     public static void Configure(RateLimiterOptions options)
     {
@@ -38,6 +39,7 @@ public static class AuthRateLimiting
         Add(options, Verify, "Verify", 10);
         Add(options, Recovery, "Recovery", 5);
         Add(options, Refresh, "Refresh", 30);
+        Add(options, Google, "Google", 20);
     }
 
     private static void Add(RateLimiterOptions options, string policy, string key, int fallback) =>

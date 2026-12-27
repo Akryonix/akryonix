@@ -144,6 +144,26 @@ public sealed class AuthenticationService(
         return new AuthenticatedSession(rotation.Session, replacement.Reveal(), rotation.ExpiresAt.Value, account, memberships);
     }
 
+    /// <summary>
+    /// Completa la respuesta de una sesión recién creada por otro método (p. ej. Google): lee la cuenta y sus
+    /// membresías elegibles. <c>null</c> si la cuenta ya no existe.
+    /// </summary>
+    public async Task<AuthenticatedSession?> CompleteSessionAsync(
+        SessionState state,
+        string refreshToken,
+        DateTimeOffset refreshExpiresAt,
+        CancellationToken cancellationToken)
+    {
+        var account = await accounts.FindSummaryByIdAsync(state.AccountId, cancellationToken);
+        if (account is null)
+        {
+            return null;
+        }
+
+        var memberships = await ListEligibleAsync(account.Id, cancellationToken);
+        return new AuthenticatedSession(state, refreshToken, refreshExpiresAt, account, memberships);
+    }
+
     /// <summary>Cambia el negocio activo de la sesión tras validar la membresía; <c>null</c> si no procede.</summary>
     public async Task<(SessionState State, TenantMembership Membership)?> SelectTenantAsync(
         Guid sessionId,

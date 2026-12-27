@@ -84,6 +84,10 @@ están limitados a 16 KB. Los errores son `{ "error": "<mensaje en español>" }`
 | POST | `/api/auth/resend-verification` | pública | `202` genérico |
 | POST | `/api/auth/forgot-password` | pública | `202` genérico |
 | POST | `/api/auth/reset-password` | pública (token del correo) | `200`, `400` |
+| POST | `/api/auth/google/challenge` | pública | `200` desafío, `503` si Google está deshabilitado |
+| POST | `/api/auth/google/login` | pública (ID token + desafío) | `200` sesión (mismo contrato que `login`), `401` genérico |
+| POST | `/api/auth/google/link/challenge` | access token | `200` desafío, `403`, `409` ya vinculada |
+| POST | `/api/auth/google/link` | access token + contraseña | `204`, `400`, `401`, `403`, `409` |
 
 Códigos comunes: `400` validación, `401` sin sesión válida, `403` sin permiso, `413` cuerpo
 demasiado grande, `429` límite de tasa (con `Retry-After`) y `503` configuración o persistencia no
@@ -158,11 +162,54 @@ Contraseñas: de 15 a 256 caracteres, sin reglas de composición, sin truncamien
 | `Auth:Registration:PlanId`, `SubscriptionStatus` (`active`\|`trialing`), `PeriodDays`, `TrialDays` | Plan y período del registro; **sin valores por defecto** (si faltan: `503`). |
 | `Auth:Password:Iterations` | PBKDF2-HMAC-SHA512; por defecto 210 000, mínimo efectivo 100 000. |
 | `Auth:Password:MaxConcurrency` | Verificaciones de contraseña simultáneas (por defecto 4; saturado: `503`). |
-| `Auth:RateLimits:Login`/`Register`/`Verify`/`Recovery`/`Refresh` | Solicitudes por minuto y dirección de origen (por defecto 10/5/10/5/30). |
+| `Auth:RateLimits:Login`/`Register`/`Verify`/`Recovery`/`Refresh`/`Google` | Solicitudes por minuto y dirección de origen (por defecto 10/5/10/5/30/20). |
+| `Auth:Google:Enabled` | `false` por defecto. Con `false`, o sin `ClientId` válido, todas las rutas de Google responden `503` (falla cerrado). |
+| `Auth:Google:ClientId` | Client ID de OAuth web de Google (no es secreto; vacío por defecto, sin espacios, ≤256). Es la única audiencia aceptada. |
 
 Correo: **no hay proveedor aprobado ni conectado**. Registro, `resend-verification` y
 `forgot-password` fallan cerrados con `503` hasta que se registre una implementación de
 `IAuthEmailSender`. No se debe asumir que hay entrega real de correos.
+
+### Google (`ACR-INT-B2.3`, política del piloto en `ACR-DEC-014`)
+
+Google **solo inicia sesión en cuentas ya vinculadas**. Nunca crea cuentas, negocios ni membresías, nunca
+vincula por coincidencia de correo y el registro público sigue deshabilitado. El proveedor real (proyecto de
+Google Cloud, cliente OAuth, orígenes autorizados) está pendiente de configurar por Manuel/Jesús.
+
+**Flujo de inicio de sesión (Google Identity Services con nonce):**
+
+1. `POST /api/auth/google/challenge` (sin cuerpo) → `200 { "challenge_id", "nonce", "expires_in": 300 }`.
+   El desafío es de un solo uso y vence a los 5 minutos; solo se guardan sus hashes.
+2. El navegador inicializa GIS con ese `nonce` y obtiene el `credential` (ID token).
+3. El BFF llama a `POST /api/auth/google/login` con `{ "challenge_id", "id_token" }` → `200` con la misma
+   respuesta que `/api/auth/login` (access token, refresh token, cuenta, negocios, selección de negocio).
+   Cualquier rechazo (firma, emisor, audiencia, `azp`, vigencia, correo no verificado, nonce incorrecto,
+   desafío usado o vencido, `sub` no vinculado, cuenta deshabilitada o sin verificar) devuelve el mismo
+   `401` genérico. Un desafío se consume en el primer intento con un token válido de Google, aunque el nonce
+   no coincida. La sesión resultante usa los mismos JWT, refresh rotativo, `logout` y autorización por negocio.
+
+**Validación del ID token** (componentes estándar de Microsoft IdentityModel, sin criptografía propia):
+firma RS256 con las claves del documento de descubrimiento de Google (solo HTTPS, con caché y refresco
+acotado; nunca `tokeninfo`), emisor `https://accounts.google.com`/`accounts.google.com`, audiencia = client ID,
+`azp` si existe, `exp`/`iat` (vida máxima 70 min, tolerancia 1 min), `sub` no vacío (≤255), `email` válido con
+`email_verified=true` y `nonce` presente. El nonce del token se compara por hash con el del desafío dentro
+de la misma transacción que lo consume. Si no se pueden obtener las claves: `503`.
+
+**Vinculación (cuenta activa, con sesión y contraseña actual):**
+
+1. `POST /api/auth/google/link/challenge` con `Authorization: Bearer` → `200` (mismo formato). Atado a la
+   cuenta y a la sesión; uno nuevo reemplaza al anterior sin consumir. `409` si la cuenta ya tiene Google.
+2. `POST /api/auth/google/link` con `{ "challenge_id", "id_token", "password" }` → `204`. `403` contraseña
+   incorrecta (no consume el desafío), `400` token/desafío inválido o correo de Google distinto del local
+   (comparación normalizada; el correo local nunca se modifica), `409` si ese Google ya está vinculado a otra
+   cuenta (sin revelar cuál) y `401` si la sesión o la credencial dejaron de ser vigentes (por ejemplo, tras
+   un restablecimiento de contraseña concurrente). No existe desvinculación ni otros proveedores.
+
+**Requisitos del BFF para Google:** HTTPS; protección CSRF en las rutas del BFF; ligar el `challenge_id` y el
+`nonce` al navegador que los pidió (cookie `HttpOnly; Secure; SameSite` o estado de servidor) y no reutilizarlos;
+no enviar el `id_token` ni las contraseñas a registros; guardar los tokens de Akryonix solo en el servidor
+(cookies `HttpOnly; Secure`); reenviar la IP real únicamente desde un proxy de confianza para que el límite de
+tasa `auth-google` funcione; y tratar `503` como "Google no disponible" sin degradar la seguridad.
 
 ### Contrato para el BFF de Next.js (futuro; `web/` no se modifica aquí)
 

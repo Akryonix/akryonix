@@ -17,6 +17,7 @@ Documentación del modelo de datos, estrategia multi-tenant y esquema SQL de **A
   * [`database/migrations/008_user_and_catalog_alignment.sql`](migrations/008_user_and_catalog_alignment.sql) — añade `users.phone`/`country` opcionales y la clasificación canónica `products.item_type` (`product`/`service`); conserva el stock físico, normaliza el stock de servicios a cero y mantiene `attributes.item_type` por compatibilidad.
   * [`database/migrations/009_authentication_foundation.sql`](migrations/009_authentication_foundation.sql) — identidad global `auth_accounts` (correo normalizado único, contraseña opaca, verificación y estado) separada de las membresías `users` (columna `account_id`, una membresía por cuenta y negocio, rol y estado por negocio). Conserva `users.id`/`tenant_id` y las FKs compuestas, mueve las contraseñas heredadas a la cuenta, deja sin vincular (no autenticables) las membresías sin correo válido y aborta sin cambios si hay correos normalizados ambiguos. Sin acceso directo del rol de aplicación a `auth_accounts`: solo funciones `SECURITY DEFINER` (`auth_get_account_by_email`, `auth_list_account_memberships`, `auth_resolve_membership`, `auth_provision_business_owner`). Retira el `EXECUTE` de las funciones `auth_find_*` heredadas.
   * [`database/migrations/010_authentication_sessions.sql`](migrations/010_authentication_sessions.sql) — sesiones de autenticación, refresh tokens rotativos con historial de reutilización y tokens de verificación/recuperación a nivel de cuenta global, con funciones `SECURITY DEFINER` atómicas y sin acceso directo para el rol de aplicación. Conserva todos los registros y las FKs; los tokens heredados no son válidos.
+  * [`database/migrations/012_google_account_identities.sql`](migrations/012_google_account_identities.sql) — identidades de Google a nivel de cuenta global (`auth_google_identities`: una por cuenta, `UNIQUE (provider, subject)` con el `sub` estable) y desafíos persistentes de un solo uso (`auth_google_challenges`: solo hashes SHA-256, vigencia máxima de 5 minutos, propósito `login` o `link`; los de vinculación quedan atados a cuenta y sesión). RLS sin políticas ni permisos directos; solo funciones `SECURITY DEFINER` (`auth_google_create_login_challenge`, `auth_google_create_link_challenge`, `auth_google_login`, `auth_google_link`). No toca `user_identities` (heredada, sin efecto en la autenticación) y conserva el control de versión de credencial de la migración 011: la aplicación sigue sin `EXECUTE` sobre `auth_create_session`.
 * **Seeds:**
   * [`database/seeds/001_initial_seed.sql`](seeds/001_initial_seed.sql) — catálogo SaaS y planes base.
   * [`database/seeds/002_dev_bot_configs_seed.sql`](seeds/002_dev_bot_configs_seed.sql) y [`database/seeds/003_dev_sandbox_ventas_seed.sql`](seeds/003_dev_sandbox_ventas_seed.sql) — datos de desarrollo/pruebas para el sandbox (nunca van a producción).
@@ -33,6 +34,7 @@ psql "$DATABASE_URL" -f database/migrations/008_user_and_catalog_alignment.sql
 psql "$DATABASE_URL" -f database/migrations/009_authentication_foundation.sql
 psql "$DATABASE_URL" -f database/migrations/010_authentication_sessions.sql
 psql "$DATABASE_URL" -f database/migrations/011_authentication_credential_fencing.sql
+psql "$DATABASE_URL" -f database/migrations/012_google_account_identities.sql
 psql "$DATABASE_URL" -f database/seeds/001_initial_seed.sql
 ```
 
@@ -40,7 +42,7 @@ En el entorno de pruebas en Railway la guía documenta [`infra/railway/init-db.s
 
 ### Configuración local de pruebas de autenticación
 
-Aplica la migración 011 antes de ejecutar la API y las pruebas de autenticación. La creación de sesión
+Aplica las migraciones 011 y 012 antes de ejecutar la API y las pruebas de autenticación. La creación de sesión
 comprueba bajo bloqueo de cuenta la versión de credencial observada durante el login. La recuperación
 usa el mismo bloqueo, incrementa la versión y revoca las sesiones en una sola transacción. El rol de
 aplicación solo puede crear sesiones mediante `auth_create_verified_session`.
