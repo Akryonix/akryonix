@@ -36,7 +36,7 @@ public class GoogleTokenValidationTests
     private static string Token(
         Action<Dictionary<string, object>>? claims = null,
         string issuer = "https://accounts.google.com",
-        string audience = ClientId,
+        string? audience = ClientId,
         DateTime? expires = null,
         DateTime? issuedAt = null,
         SecurityKey? key = null,
@@ -83,6 +83,18 @@ public class GoogleTokenValidationTests
     }
 
     [Fact]
+    public async Task Validate_SingleExactAudienceWithoutAzp_IsAccepted()
+    {
+        Assert.NotNull(await Validator().ValidateAsync(Token(c => c.Remove("azp")), default));
+    }
+
+    [Fact]
+    public async Task Validate_ExactAudienceAndMatchingAzp_IsAccepted()
+    {
+        Assert.NotNull(await Validator().ValidateAsync(Token(audience: ClientId), default));
+    }
+
+    [Fact]
     public async Task Validate_BothGoogleIssuerForms_AreAccepted()
     {
         Assert.NotNull(await Validator().ValidateAsync(Token(issuer: "accounts.google.com"), default));
@@ -100,6 +112,15 @@ public class GoogleTokenValidationTests
         { "emisor incorrecto", () => Token(issuer: "https://evil.example") },
         { "audiencia incorrecta", () => Token(audience: "otro-cliente") },
         { "azp distinto", () => Token(c => c["azp"] = "otro-cliente") },
+        { "audiencia con barra final", () => Token(audience: ClientId + "/") },
+        { "audiencia con distinta capitalización", () => Token(audience: ClientId.ToUpperInvariant()) },
+        { "varias audiencias con la configurada", () => Token(c => c["aud"] = new[] { ClientId, "otro-cliente" }, audience: null) },
+        { "varias audiencias, la configurada repetida", () => Token(c => c["aud"] = new[] { ClientId, ClientId }, audience: null) },
+        { "azp con barra final", () => Token(c => c["azp"] = ClientId + "/") },
+        { "azp vacío", () => Token(c => c["azp"] = "") },
+        { "azp numérico", () => Token(c => c["azp"] = 123) },
+        { "azp arreglo", () => Token(c => c["azp"] = new[] { ClientId }) },
+        { "azp nulo", () => Token(c => c["azp"] = null!) },
         { "vencido", () => Token(issuedAt: DateTime.UtcNow.AddHours(-3), expires: DateTime.UtcNow.AddHours(-2)) },
         { "vida excesiva", () => Token(expires: DateTime.UtcNow.AddHours(5)) },
         { "emitido en el futuro", () => Token(issuedAt: DateTime.UtcNow.AddHours(2), expires: DateTime.UtcNow.AddHours(3)) },

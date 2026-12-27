@@ -62,7 +62,17 @@ public sealed class GoogleIdTokenValidator(AuthSettings settings, IGoogleSigning
 
     private static GoogleIdentityClaims? ReadClaims(JsonWebToken token, string clientId)
     {
-        if (token.TryGetPayloadValue<string>("azp", out var authorizedParty) && authorizedParty != clientId)
+        // Audiencia estricta: exactamente una y con igualdad ordinal (sin variantes con barra final ni audiencias extra).
+        var audiences = token.Audiences.ToList();
+        if (audiences.Count != 1 || !string.Equals(audiences[0], clientId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // azp: si el claim existe debe ser un único valor igual (ordinal) al client ID; mal formado (vacío, número,
+        // arreglo, repetido) se rechaza en lugar de tratarse como ausente.
+        var azpClaims = token.Claims.Where(c => c.Type == "azp").ToList();
+        if (azpClaims.Count > 1 || (azpClaims.Count == 1 && !string.Equals(azpClaims[0].Value, clientId, StringComparison.Ordinal)))
         {
             return null;
         }
