@@ -1,3 +1,4 @@
+using Akryonix.BotIa.Api.Auth.Google;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.Auth;
 using Akryonix.BotIa.Infrastructure.Auth;
@@ -34,6 +35,14 @@ public static class AuthServiceCollectionExtensions
             new PostgresAccountTokenStore(provider.GetRequiredService<NpgsqlDataSource>()));
         services.AddSingleton(new AuthenticationOptions());
         services.AddSingleton<AuthenticationService>();
+
+        // Google Identity Services: verificación exclusiva en el backend; claves con caché y tiempos de espera acotados.
+        services.AddSingleton<IGoogleIdentityStore>(provider =>
+            new PostgresGoogleIdentityStore(provider.GetRequiredService<NpgsqlDataSource>()));
+        services.AddHttpClient<IGoogleSigningKeyProvider, GoogleSigningKeyProvider>(client =>
+            client.Timeout = TimeSpan.FromSeconds(5));
+        services.AddSingleton<IGoogleIdTokenValidator, GoogleIdTokenValidator>();
+        services.AddSingleton<GoogleAuthService>();
 
         services.AddSingleton<IConfigureOptions<JwtBearerOptions>, JwtBearerConfigurator>();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();

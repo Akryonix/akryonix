@@ -34,6 +34,19 @@ public sealed class AuthSettings(IConfiguration configuration)
         }
     }
 
+    /// <summary>Google deshabilitado por defecto.</summary>
+    public bool GoogleEnabled => bool.TryParse(configuration["Auth:Google:Enabled"], out var enabled) && enabled;
+
+    /// <summary>Client ID de Google (no secreto), o <c>null</c> si falta o es inválido.</summary>
+    public string? GoogleClientId
+    {
+        get
+        {
+            var value = configuration["Auth:Google:ClientId"]?.Trim();
+            return string.IsNullOrEmpty(value) || value.Length > 256 || value.Any(char.IsWhiteSpace) ? null : value;
+        }
+    }
+
     public bool RegistrationEnabled => bool.TryParse(configuration["Auth:Registration:Enabled"], out var enabled) && enabled;
 
     /// <summary>Plan y período del registro, o <c>null</c> si la configuración está incompleta o es inválida.</summary>

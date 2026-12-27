@@ -38,6 +38,7 @@ public static class AuthEndpoints
         group.MapPost("/select-tenant", SelectTenantAsync)
             .RequireAuthorization(TenantOwnerRequirement.AccountPolicyName).WithName("AuthSelectTenant");
 
+        endpoints.MapGoogleAuthEndpoints();
         return endpoints;
     }
 
@@ -253,14 +254,14 @@ public static class AuthEndpoints
                 ? Results.Ok(new AuthMessageResponse("Contraseña actualizada. Inicia sesión con tu nueva contraseña."))
                 : Results.BadRequest(new ApiError("El enlace de recuperación es inválido o venció.")));
 
-    private static SessionState? CurrentSession(HttpContext http) =>
+    internal static SessionState? CurrentSession(HttpContext http) =>
         http.Items[JwtBearerConfigurator.SessionItem] as SessionState;
 
-    private static IResult Json(int status, string message) =>
+    internal static IResult Json(int status, string message) =>
         Results.Json(new ApiError(message), statusCode: status);
 
     /// <summary>Traduce fallos de dominio y de infraestructura a respuestas seguras; falla cerrado ante persistencia caída.</summary>
-    private static async Task<IResult> Guard(Func<Task<IResult>> action)
+    internal static async Task<IResult> Guard(Func<Task<IResult>> action)
     {
         try
         {
@@ -275,7 +276,7 @@ public static class AuthEndpoints
             return Json(StatusCodes.Status409Conflict, "No fue posible completar el registro. Intenta nuevamente.");
         }
         catch (Exception exception) when (exception is AuthEmailUnavailableException or AuthBusyException
-                                              or AuthConfigurationException or AuthConflictException
+                                              or AuthConfigurationException or AuthConflictException or GoogleAuthUnavailableException
                                               or NpgsqlException or InvalidOperationException)
         {
             return Json(StatusCodes.Status503ServiceUnavailable, "El servicio de autenticación no está disponible.");

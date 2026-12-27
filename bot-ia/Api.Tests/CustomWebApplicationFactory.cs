@@ -46,6 +46,11 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     /// <summary>Remitente falso compartido por todos los hosts derivados de esta fábrica.</summary>
     public FakeAuthEmailSender Emails { get; } = new();
 
+    /// <summary>Validador de Google falso compartido por los hosts derivados.</summary>
+    public FakeGoogleIdTokenValidator Google { get; } = new();
+
+    private readonly DateTimeOffset startedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.ConfigureAppConfiguration((_, configuration) =>
@@ -68,6 +73,8 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<IAuthEmailSender>();
             services.AddSingleton<IAuthEmailSender>(Emails);
+            services.RemoveAll<IGoogleIdTokenValidator>();
+            services.AddSingleton<IGoogleIdTokenValidator>(Google);
         });
     }
 
@@ -191,6 +198,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     /// <summary>Elimina únicamente lo creado por esta fábrica: membresías, cuentas y negocios de registro de prueba.</summary>
     private async Task CleanupAsync()
     {
+        // Desafíos de inicio de sesión (sin cuenta) creados por las pruebas de esta fábrica.
+        await ApiAdminDatabase.ExecuteAsync(
+            "DELETE FROM auth_google_challenges WHERE purpose = 'login' AND created_at >= @since", ("since", startedAt.AddMinutes(-10))); // margen: algunas pruebas envejecen el desafío para simular vencimiento
+
         foreach (var email in registeredEmails)
         {
             // Negocios creados por el registro de prueba: solo los de cuentas con correo registrado por la prueba.
