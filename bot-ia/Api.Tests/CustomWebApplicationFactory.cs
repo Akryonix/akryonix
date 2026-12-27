@@ -200,7 +200,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     {
         // Desafíos de inicio de sesión (sin cuenta) creados por las pruebas de esta fábrica.
         await ApiAdminDatabase.ExecuteAsync(
-            "DELETE FROM auth_google_challenges WHERE purpose = 'login' AND created_at >= @since", ("since", startedAt.AddMinutes(-10))); // margen: algunas pruebas envejecen el desafío para simular vencimiento
+            "DELETE FROM auth_google_challenges WHERE purpose = 'login' AND created_at >= @since AND (consumed_at IS NOT NULL OR expires_at < NOW())", ("since", startedAt.AddMinutes(-10))); // margen: algunas pruebas envejecen el desafío; solo se borran los ya usados o vencidos para no afectar pruebas concurrentes de otras clases
 
         foreach (var email in registeredEmails)
         {
