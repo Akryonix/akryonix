@@ -23,7 +23,7 @@ public static class AuthServiceCollectionExtensions
         services.AddSingleton<AuthSettings>();
         services.AddSingleton<JwtTokenService>();
         services.AddSingleton<IAccountPasswordHasher, IdentityAccountPasswordHasher>();
-        services.AddSingleton<IAuthEmailSender, UnconfiguredAuthEmailSender>();
+        services.AddAuthEmail();
 
         services.AddSingleton<IAuthAccountRepository>(provider =>
             new PostgresAuthAccountRepository(provider.GetRequiredService<NpgsqlDataSource>()));
