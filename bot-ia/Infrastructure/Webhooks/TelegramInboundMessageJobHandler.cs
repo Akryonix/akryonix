@@ -1,5 +1,6 @@
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.BotConfigs;
+using Akryonix.BotIa.Core.Commands;
 using Akryonix.BotIa.Core.Conversations;
 using Akryonix.BotIa.Core.Jobs;
 using Akryonix.BotIa.Core.Messages;
@@ -7,6 +8,7 @@ using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.Contacts;
 using Akryonix.BotIa.Infrastructure.Conversations;
 using Akryonix.BotIa.Infrastructure.Jobs;
+using Akryonix.BotIa.Infrastructure.Orders;
 using Akryonix.BotIa.Infrastructure.Messages;
 using Akryonix.BotIa.Infrastructure.Persistence;
 using Npgsql;
@@ -65,7 +67,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
 
     private const string LoadProcessingByMessage = """
         SELECT p.id, p.webhook_event_id, p.contact_id, p.conversation_id,
-               p.inbound_message_id, p.status, m.content, m.external_message_id
+               p.inbound_message_id, p.status, m.content, m.external_message_id, p.telegram_chat_id
         FROM telegram_inbound_processing p
         JOIN messages m ON m.tenant_id = p.tenant_id AND m.id = p.inbound_message_id
         WHERE p.tenant_id = @tenant_id
@@ -110,6 +112,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
     private readonly BotReplyComposer replyComposer;
     private readonly TimeProvider timeProvider;
     private readonly WebhookJobInserter insertJob;
+    private readonly CommercialExecutor commercialExecutor;
 
     public TelegramInboundMessageJobHandler(
         NpgsqlDataSource dataSource,
@@ -117,7 +120,8 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         IMessageRepository messages,
         BotReplyComposer replyComposer,
         TimeProvider timeProvider,
-        WebhookJobInserter? insertJob = null)
+        WebhookJobInserter? insertJob = null,
+        TelegramAdminAllowlist? adminAllowlist = null)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentNullException.ThrowIfNull(botConfigs);
@@ -131,6 +135,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         this.replyComposer = replyComposer;
         this.timeProvider = timeProvider;
         this.insertJob = insertJob ?? PostgresJobQueue.EnqueueAsync;
+        commercialExecutor = new CommercialExecutor(adminAllowlist);
         conversations = new PostgresConversationRepository(dataSource);
     }
 
@@ -169,6 +174,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         var decision = InboundReplyPlanner.Decide(bot, conversation, timeProvider.GetUtcNow());
 
         ComposedReply? reply = null;
+        PlannedCommercial? commercial = null;
         switch (decision.Action)
         {
             case InboundReplyAction.SendOutOfHoursMessage:
@@ -177,10 +183,30 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             case InboundReplyAction.GenerateReply:
                 var inbound = Message.InboundText(
                     state.InboundMessageId, job.TenantId, state.ConversationId, state.Text, null, state.ReceivedAt);
+                // Comandos: ruta determinista, sin llamadas al modelo de IA.
+                if (TelegramCommandParser.Parse(state.Text) is { } command)
+                {
+                    commercial = new PlannedCommercial(command, null, null, MessageSenderType.System);
+                    break;
+                }
+
                 var recent = await messages.ListRecentByConversationAsync(
                     job.TenantId, state.ConversationId, HistoryFetchLimit, cancellationToken);
-                reply = await replyComposer.ComposeCommercialAsync(
-                    bot!, state.Text, ConversationHistory.ToTurnsBefore(recent, inbound), cancellationToken);
+                var draftState = bot!.EnabledTools.Catalog &&
+                    await OrderStore.HasPendingConfirmationAsync(dataSource, job.TenantId, state.ContactId, cancellationToken)
+                        ? DraftPromptState.PendingConfirmation
+                        : DraftPromptState.None;
+                var composed = await replyComposer.ComposeCommercialIntentAsync(
+                    bot, state.Text, ConversationHistory.ToTurnsBefore(recent, inbound), draftState, cancellationToken);
+                if (composed.Intent is not null)
+                {
+                    commercial = new PlannedCommercial(null, composed.Intent, composed.LlmResponse, MessageSenderType.Bot);
+                }
+                else
+                {
+                    reply = composed.Reply;
+                }
+
                 break;
         }
 
@@ -192,7 +218,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         };
 
         // Etapa 3: confirmar el resultado (respuesta en cola + job + cierre) de forma atómica.
-        return await CompleteAsync(job, state, outcome, reply, cancellationToken);
+        return await CompleteAsync(job, state, outcome, reply, commercial, bot?.EnabledTools.Catalog == true, cancellationToken);
     }
 
     private static ProcessingOutcome ClosedOrHuman(Conversation conversation) =>
@@ -265,7 +291,9 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
                 existing.InboundMessageId,
                 existing.Completed,
                 telegramMessage.Text,
-                stored.CreatedAt));
+                stored.CreatedAt,
+                existing.ContactId,
+                telegramMessage.ChatId));
         }
 
         var bot = BotConfigSelector.Select(bots, job.TenantId, stored.ChannelId);
@@ -312,7 +340,9 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
             inbound.Id,
             Completed: false,
             telegramMessage.Text,
-            stored.CreatedAt));
+            stored.CreatedAt,
+            contact.Id,
+            telegramMessage.ChatId));
     }
 
     private async Task<JobExecutionResult> CompleteAsync(
@@ -320,6 +350,8 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         ProcessingState state,
         ProcessingOutcome outcome,
         ComposedReply? reply,
+        PlannedCommercial? commercial,
+        bool catalogEnabled,
         CancellationToken cancellationToken)
     {
         await using var scope = await TenantTransaction.BeginAsync(dataSource, job.TenantId, cancellationToken);
@@ -335,7 +367,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         }
 
         Guid? outboundMessageId = null;
-        if (reply is not null)
+        if (reply is not null || commercial is not null)
         {
             var current = await PostgresConversationRepository.GetByIdForUpdateAsync(
                 scope, job.TenantId, state.ConversationId, cancellationToken);
@@ -344,10 +376,27 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
                 // La conversación cambió durante la generación: la respuesta se descarta.
                 outcome = current is null ? ProcessingOutcome.ConversationClosed : ClosedOrHuman(current);
                 reply = null;
+                commercial = null;
             }
         }
 
         var now = timeProvider.GetUtcNow();
+        if (commercial is not null)
+        {
+            // Los efectos de pedido e inventario y el texto de respuesta salen de esta misma transacción:
+            // solo se informa lo que realmente se persiste, y el cierre del procesamiento (abajo) los hace idempotentes.
+            var text = await commercialExecutor.ExecuteAsync(
+                scope,
+                new CommercialRequest(
+                    job.TenantId, state.ChannelId, state.ContactId, state.ChatId, state.Id, now,
+                    catalogEnabled, commercial.Command, commercial.Intent),
+                cancellationToken);
+            reply = new ComposedReply(
+                text,
+                commercial.SenderType,
+                commercial.LlmResponse is { } generated ? generated with { Text = text } : null);
+        }
+
         if (reply is not null)
         {
             var outbound = Message.QueuedOutboundText(
@@ -442,7 +491,8 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
                 reader.GetGuid(4),
                 reader.GetString(5) == "completed",
                 reader.GetString(6),
-                reader.GetString(7))
+                reader.GetString(7),
+                reader.GetInt64(8))
             : null;
     }
 
@@ -542,7 +592,16 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         Guid InboundMessageId,
         bool Completed,
         string Text,
-        DateTimeOffset ReceivedAt);
+        DateTimeOffset ReceivedAt,
+        Guid ContactId,
+        long ChatId);
+
+    /// <summary>Acción comercial planificada (comando o intención de pedido) que se ejecuta al cerrar el procesamiento.</summary>
+    private sealed record PlannedCommercial(
+        TelegramCommand? Command,
+        Akryonix.BotIa.Core.Orders.CommercialIntent? Intent,
+        Akryonix.BotIa.Core.Abstractions.LlmResponse? LlmResponse,
+        MessageSenderType SenderType);
 
     private sealed record StoredProcessing(
         Guid Id,
@@ -552,7 +611,8 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         Guid InboundMessageId,
         bool Completed,
         string Text,
-        string ExternalMessageId);
+        string ExternalMessageId,
+        long ChatId);
 
     private sealed record PersistResult(JobExecutionResult? Result, ProcessingState? State)
     {

@@ -22,6 +22,38 @@ public sealed class BotReplyComposer(
         ComposeAsync(bot, userMessage, history, cancellationToken, replyGenerator.GenerateCommercialAsync);
 
     /// <summary>Conserva el diálogo libre del simulador legado.</summary>
+    /// <summary>
+    /// Genera la respuesta comercial interpretando el mensaje: devuelve una respuesta final o una intención de
+    /// pedido para que el backend la ejecute y redacte el resultado real. Ante fallas del modelo conserva la
+    /// respuesta predefinida técnica (sin intención).
+    /// </summary>
+    public async Task<ComposedCommercial> ComposeCommercialIntentAsync(
+        BotConfig bot,
+        string userMessage,
+        IReadOnlyList<LlmChatTurn> history,
+        DraftPromptState draftState,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        ArgumentNullException.ThrowIfNull(userMessage);
+        ArgumentNullException.ThrowIfNull(history);
+
+        try
+        {
+            var (response, outcome) = await replyGenerator.GenerateCommercialOutcomeAsync(
+                bot, userMessage, history, draftState, cancellationToken);
+            return outcome.Intent is null
+                ? new ComposedCommercial(new ComposedReply(response.Text, MessageSenderType.Bot, response), null, response)
+                : new ComposedCommercial(null, outcome.Intent, response);
+        }
+        catch (LlmProviderException exception)
+        {
+            ObserveFallback(exception);
+            return new ComposedCommercial(
+                new ComposedReply(PredefinedReplies.LlmFailure, MessageSenderType.System, null), null, null);
+        }
+    }
+
     public Task<ComposedReply> ComposeAsync(
         BotConfig bot,
         string userMessage,
@@ -47,16 +79,19 @@ public sealed class BotReplyComposer(
         }
         catch (LlmProviderException exception)
         {
-            Observe(new LlmGenerationEvent(
-                exception.CorrelationId ?? Guid.NewGuid().ToString("N"),
-                "predefined_response_activated",
-                null,
-                null,
-                exception.FailureCategory ?? "provider_failure",
-                0));
+            ObserveFallback(exception);
             return new ComposedReply(PredefinedReplies.LlmFailure, MessageSenderType.System, null);
         }
     }
+
+    private void ObserveFallback(LlmProviderException exception) =>
+        Observe(new LlmGenerationEvent(
+            exception.CorrelationId ?? Guid.NewGuid().ToString("N"),
+            "predefined_response_activated",
+            null,
+            null,
+            exception.FailureCategory ?? "provider_failure",
+            0));
 
     private void Observe(LlmGenerationEvent generationEvent)
     {

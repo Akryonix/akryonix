@@ -75,11 +75,25 @@ public sealed class BotReplyGenerator(
         IReadOnlyList<LlmChatTurn> history,
         CancellationToken cancellationToken)
     {
+        var (response, outcome) = await GenerateCommercialOutcomeAsync(
+            bot, userMessage, history, DraftPromptState.None, cancellationToken);
+
+        // Esta vía no ejecuta pedidos: una intención de pedido se reemplaza por la aclaración segura.
+        return outcome.Intent is null ? response with { Text = outcome.Text! } : response with { Text = CommercialReplyPolicy.ClarificationText };
+    }
+
+    internal async Task<(LlmResponse Response, CommercialOutcome Outcome)> GenerateCommercialOutcomeAsync(
+        BotConfig bot,
+        string userMessage,
+        IReadOnlyList<LlmChatTurn> history,
+        DraftPromptState draftState,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         IReadOnlyList<Product> products = bot.EnabledTools.Catalog
             ? await productCatalog.GetActiveByTenantAsync(bot.TenantId, cancellationToken)
             : [];
-        var policy = new CommercialReplyPolicy(bot.TenantId, products);
+        var policy = new CommercialReplyPolicy(bot.TenantId, products, draftState);
         var request = new LlmRequest(bot.LlmProvider, bot.LlmModel, policy.Instructions, "Neutral", userMessage)
         {
             History = history,
@@ -87,7 +101,8 @@ public sealed class BotReplyGenerator(
 
         var response = await GenerateRequestAsync(request, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return response with { Text = policy.Render(response.Text) };
+        var outcome = policy.Interpret(response.Text);
+        return (outcome.Text is null ? response : response with { Text = outcome.Text }, outcome);
     }
 
     private async Task<LlmResponse> GenerateRequestAsync(LlmRequest request, CancellationToken cancellationToken)

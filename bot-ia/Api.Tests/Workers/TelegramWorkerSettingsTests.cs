@@ -142,4 +142,57 @@ public class TelegramWorkerSettingsTests
         var exception = Assert.Throws<InvalidOperationException>(() => Load(sharedToken));
         Assert.DoesNotContain(Token, exception.Message);
     }
+
+    private static Dictionary<string, string?> WithAdmin(string tenant = Tenant, string channel = Channel, string sender = "42")
+    {
+        var values = Valid();
+        values["Telegram:Worker:Admins:0:TenantId"] = tenant;
+        values["Telegram:Worker:Admins:0:ChannelId"] = channel;
+        values["Telegram:Worker:Admins:0:SenderId"] = sender;
+        return values;
+    }
+
+    [Fact]
+    public void Load_WithoutAdmins_DefaultsToNobody() =>
+        Assert.Empty(Load(Valid()).Admins);
+
+    [Fact]
+    public void Load_ValidAdmin_IsLoaded()
+    {
+        var admin = Assert.Single(Load(WithAdmin()).Admins);
+
+        Assert.Equal(Guid.Parse(Tenant), admin.TenantId);
+        Assert.Equal(Guid.Parse(Channel), admin.ChannelId);
+        Assert.Equal(42, admin.SenderId);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("abc")]
+    [InlineData("")]
+    public void Load_InvalidAdminSender_Throws(string sender) =>
+        Assert.Throws<InvalidOperationException>(() => Load(WithAdmin(sender: sender)));
+
+    [Fact]
+    public void Load_AdminOnUnconfiguredChannelOrTenant_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            Load(WithAdmin(channel: "00000000-0000-4000-b000-0000000000b2")));
+        Assert.Throws<InvalidOperationException>(() => Load(WithAdmin(tenant: OtherTenant)));
+    }
+
+    [Fact]
+    public void Load_DuplicateOrExtraFieldAdmin_Throws()
+    {
+        var duplicate = WithAdmin();
+        duplicate["Telegram:Worker:Admins:1:TenantId"] = Tenant;
+        duplicate["Telegram:Worker:Admins:1:ChannelId"] = Channel;
+        duplicate["Telegram:Worker:Admins:1:SenderId"] = "42";
+        Assert.Throws<InvalidOperationException>(() => Load(duplicate));
+
+        var extra = WithAdmin();
+        extra["Telegram:Worker:Admins:0:Role"] = "owner";
+        Assert.Throws<InvalidOperationException>(() => Load(extra));
+    }
 }

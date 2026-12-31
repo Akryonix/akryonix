@@ -322,6 +322,9 @@ dotnet user-secrets set --project bot-ia/Api "Gemini:ApiKey" "<api key>"
 | `TelegramHttpTimeoutSeconds` | 30 | 1–60 |
 | `Llm:FallbackModel` | (ninguno) | modelo alterno opcional |
 | `Llm:AttemptTimeoutSeconds` / `Llm:GenerationBudgetSeconds` | 15 / 25 | 1–300 / 1–600 |
+| `Admins:{i}:TenantId` / `ChannelId` / `SenderId` | (nadie) | allowlist de `/admin` (solo lectura); cada entrada debe coincidir con una credencial del mismo tenant y canal, `SenderId` es el id numérico de Telegram; sin entradas, `/admin` responde como un comando desconocido |
+
+Comandos de Telegram resueltos sin IA (`ACR-PILOT-S2`): `/start`, `/help`, `/catalogo`, `/stock [producto]`, `/pedidos` (solo los del propio cliente) y `/admin`. `/catalogo`, `/stock` y los pedidos requieren la herramienta de catálogo habilitada en el bot (`bot.EnabledTools.Catalog`). Requiere la migración `013_orders_and_inventory.sql`.
 
 Cada credencial se resuelve por coincidencia exacta de tenant, canal y cuenta externa (comparación ordinal);
 no existe token global. El cliente HTTP de Telegram no sigue redirecciones, no reintenta y no registra URLs.

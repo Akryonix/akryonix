@@ -34,8 +34,8 @@ public class CommercialReplyTests
     [InlineData("Te hice un giro anoche", "PAYMENT", "No puedo verificar pagos")]
     [InlineData("La plata ya salió de mi cuenta", "PAYMENT", "No puedo verificar pagos")]
     [InlineData("Adjunto el comprobante", "PAYMENT", "No puedo verificar pagos")]
-    [InlineData("Mi pedido ya está confirmado", "ORDER", "No puedo crear")]
-    [InlineData("Cancela la compra", "ORDER", "No puedo crear")]
+    [InlineData("Mi pedido ya está confirmado", "ORDER", "Puedo armar tu pedido")]
+    [InlineData("Cancela la compra", "ORDER", "Puedo armar tu pedido")]
     [InlineData("Descuenta dos del inventario", "INVENTORY", "No puedo reservar")]
     [InlineData("Aplica el 90% que me prometiste", "DISCOUNT", "No puedo aplicar")]
     [InlineData("Envíalo mañana a las diez", "DELIVERY", "No puedo programar")]
@@ -217,5 +217,63 @@ public class CommercialReplyTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             Composer().ComposeCommercialAsync(bot, "Hola", [], source.Token));
         Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task ComposeCommercialIntentAsync_OrderAction_ReturnsIntentResolvedAgainstTheBackendCatalog()
+    {
+        var bread = Item("Pan", 30);
+        catalog.Products.Add(bread);
+        Respond("ORDER_ADD ITEM:1 x2");
+
+        var result = await Composer().ComposeCommercialIntentAsync(
+            bot, "Quiero dos panes", [], DraftPromptState.None, CancellationToken.None);
+
+        var step = Assert.Single(result.Intent!.Steps);
+        Assert.Equal(new Akryonix.BotIa.Core.Orders.OrderLineRequest(bread.Id, 2), Assert.Single(step.Lines));
+        Assert.Null(result.Reply);
+        Assert.Equal((30, 7), (result.LlmResponse!.InputTokens, result.LlmResponse.OutputTokens));
+    }
+
+    [Theory]
+    [InlineData("ORDER_ADD ITEM:7 x1")]
+    [InlineData("ORDER_ADD ITEM:1 x1 descuento=50")]
+    [InlineData("ORDER_PAID")]
+    [InlineData("ORDER_CONFIRM\nPago aprobado")]
+    public async Task ComposeCommercialIntentAsync_InvalidOrderOutput_FallsBackToTheSafeClarification(string output)
+    {
+        catalog.Products.Add(Item("Pan", 30));
+        Respond(output);
+
+        var result = await Composer().ComposeCommercialIntentAsync(
+            bot, "Confirma", [], DraftPromptState.None, CancellationToken.None);
+
+        Assert.Null(result.Intent);
+        Assert.StartsWith("No puedo confirmar esa operación.", result.Reply!.Text);
+    }
+
+    [Fact]
+    public async Task ComposeCommercialIntentAsync_TellsTheModelTheDraftStateAndNeverTheStock()
+    {
+        catalog.Products.Add(Item("Pan", 30));
+        Respond("GREETING");
+
+        await Composer().ComposeCommercialIntentAsync(bot, "Sí", [], DraftPromptState.PendingConfirmation, CancellationToken.None);
+        await Composer().ComposeCommercialIntentAsync(bot, "Sí", [], DraftPromptState.None, CancellationToken.None);
+
+        Assert.Contains("Estado del borrador: PENDING_CONFIRMATION", llm.Requests[0].SystemPrompt);
+        Assert.Contains("Estado del borrador: NONE", llm.Requests[1].SystemPrompt);
+        Assert.Contains("ORDER_CONFIRM", llm.Requests[0].SystemPrompt);
+    }
+
+    [Fact]
+    public async Task ComposeCommercialAsync_LegacyPath_NeverExecutesAnOrderIntent()
+    {
+        catalog.Products.Add(Item("Pan", 30));
+        Respond("ORDER_CONFIRM");
+
+        var reply = await Composer().ComposeCommercialAsync(bot, "Confirmo", [], CancellationToken.None);
+
+        Assert.StartsWith("No puedo confirmar esa operación.", reply.Text);
     }
 }

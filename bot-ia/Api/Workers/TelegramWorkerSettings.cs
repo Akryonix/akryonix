@@ -1,4 +1,5 @@
 using System.Globalization;
+using Akryonix.BotIa.Core.Commands;
 using Akryonix.BotIa.Core.Jobs;
 using Akryonix.BotIa.Core.Orchestration;
 using Akryonix.BotIa.Infrastructure.Telegram;
@@ -16,6 +17,8 @@ namespace Akryonix.BotIa.Api.Workers;
 /// <c>RecoveryIntervalMilliseconds</c>, <c>StaleThresholdSeconds</c>, <c>TelegramHttpTimeoutSeconds</c>,
 /// <c>Llm:FallbackModel</c>, <c>Llm:AttemptTimeoutSeconds</c>, <c>Llm:GenerationBudgetSeconds</c> y
 /// <c>Credentials:{i}:{TenantId,ChannelId,ExternalAccountId,BotToken}</c>. Además requiere <c>Gemini:ApiKey</c>.
+/// Opcional: <c>Admins:{i}:{TenantId,ChannelId,SenderId}</c> (lista explícita de administradores del piloto para
+/// <c>/admin</c>: tenant piloto, canal con credenciales y remitente de Telegram); vacía, nadie es administrador.
 /// </para>
 /// </summary>
 public sealed record TelegramWorkerSettings
@@ -55,6 +58,9 @@ public sealed record TelegramWorkerSettings
     public JobClaimFilter? ClaimFilter { get; init; }
 
     public IReadOnlyList<TelegramBotBinding> Credentials { get; init; } = [];
+
+    /// <summary>Administradores del piloto autorizados para <c>/admin</c> (vacía por defecto: falla cerrado).</summary>
+    public IReadOnlyList<TelegramAdminEntry> Admins { get; init; } = [];
 
     /// <summary>Carga y valida la configuración. Devuelve un valor deshabilitado si no hay opt-in explícito.</summary>
     public static TelegramWorkerSettings Load(IConfiguration configuration)
@@ -114,6 +120,7 @@ public sealed record TelegramWorkerSettings
 
         var tenants = ReadTenants(section.GetSection("PilotTenants"));
         var credentials = ReadCredentials(section.GetSection("Credentials"), tenants);
+        var admins = ReadAdmins(section.GetSection("Admins"), credentials);
 
         var fallbackModel = section["Llm:FallbackModel"];
         if (fallbackModel is not null && fallbackModel.Length > 100)
@@ -133,6 +140,7 @@ public sealed record TelegramWorkerSettings
             Generation = generation,
             ClaimFilter = JobClaimFilter.Create(SupportedJobTypes, tenants),
             Credentials = credentials,
+            Admins = admins,
         };
     }
 
@@ -197,6 +205,37 @@ public sealed record TelegramWorkerSettings
         }
 
         return bindings;
+    }
+
+    private static List<TelegramAdminEntry> ReadAdmins(IConfigurationSection section, List<TelegramBotBinding> credentials)
+    {
+        var admins = new List<TelegramAdminEntry>();
+        foreach (var entry in ReadIndexed(section, "Admins"))
+        {
+            var fields = entry.GetChildren().ToArray();
+            string[] expected = ["TenantId", "ChannelId", "SenderId"];
+            if (fields.Length != expected.Length ||
+                fields.Any(field => !expected.Contains(field.Key, StringComparer.OrdinalIgnoreCase)) ||
+                !Guid.TryParse(entry["TenantId"], out var tenantId) ||
+                !Guid.TryParse(entry["ChannelId"], out var channelId) ||
+                !long.TryParse(entry["SenderId"], NumberStyles.None, CultureInfo.InvariantCulture, out var senderId) ||
+                senderId <= 0)
+            {
+                throw Invalid($"El administrador #{entry.Key} no es válido.");
+            }
+
+            // Debe pertenecer a un canal con credenciales configuradas del mismo tenant y no repetirse.
+            var admin = new TelegramAdminEntry(tenantId, channelId, senderId);
+            if (!credentials.Any(binding => binding.TenantId == tenantId && binding.ChannelId == channelId) ||
+                admins.Contains(admin))
+            {
+                throw Invalid($"El administrador #{entry.Key} no corresponde a un canal configurado o está repetido.");
+            }
+
+            admins.Add(admin);
+        }
+
+        return admins;
     }
 
     /// <summary>Lee entradas con índices contiguos 0..n-1; cualquier hueco, duplicado o clave no numérica es inválido.</summary>

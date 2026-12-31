@@ -114,7 +114,8 @@ public sealed class TelegramWorkerCycle(
                 services.GetRequiredService<IBotConfigRepository>(),
                 new PostgresMessageRepository(dataSource),
                 composer,
-                timeProvider),
+                timeProvider,
+                adminAllowlist: new Akryonix.BotIa.Core.Commands.TelegramAdminAllowlist(settings.Admins)),
             new TelegramOutboundMessageJobHandler(
                 dataSource,
                 tokenResolver,
