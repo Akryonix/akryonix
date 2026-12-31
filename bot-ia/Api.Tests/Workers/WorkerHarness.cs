@@ -16,7 +16,7 @@ namespace Akryonix.BotIa.Api.Tests.Workers;
 /// <summary>LLM falso con guion: cada llamada consume la siguiente conducta y registra el modelo pedido.</summary>
 public sealed class ScriptedLlm : ILlmProvider
 {
-    public const string ReplyText = "Tenemos pan integral.";
+    public const string ReplyText = "¡Hola! ¿Qué te gustaría consultar?";
 
     private readonly Queue<Func<LlmRequest, LlmResponse>> script = new();
     private readonly List<string> models = [];
@@ -54,7 +54,7 @@ public sealed class ScriptedLlm : ILlmProvider
         }
 
         return Task.FromResult(behavior is null
-            ? new LlmResponse(ReplyText, InputTokens: 10, OutputTokens: 5)
+            ? new LlmResponse("GREETING", InputTokens: 10, OutputTokens: 5)
             : behavior(request));
     }
 }

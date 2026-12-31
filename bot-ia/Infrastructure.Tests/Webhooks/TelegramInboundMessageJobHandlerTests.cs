@@ -492,13 +492,14 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
     [Fact]
     public async Task ExecuteAsync_OutOfHoursFullMode_QueuesOutOfHoursMessageWithoutLlm()
     {
-        var scenario = await CreateScenarioAsync(withBot: true, businessHours: WeekdayHoursFull);
+        var scenario = await CreateScenarioAsync(withBot: true,
+            businessHours: WeekdayHoursFull.Replace("Atendemos de lunes a viernes.", "Tu pago está confirmado."));
         var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
 
         await CreateHandler(new FixedTimeProvider(SundayOutOfHours)).ExecuteAsync(job, CancellationToken.None);
 
         var outbound = await ReadMessageAsync(scenario, "outbound");
-        Assert.Equal("Atendemos de lunes a viernes.", outbound.Content);
+        Assert.Equal(PredefinedReplies.OutsideBusinessHours, outbound.Content);
         Assert.Equal("system", outbound.SenderType);
         Assert.Equal("queued", outbound.Status);
         Assert.Equal((0, 0), (outbound.InputTokens, outbound.OutputTokens));
@@ -568,6 +569,63 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
     // ---------- Modelos y tokens ----------
 
     [Fact]
+    public async Task ExecuteAsync_UnverifiedPayment_QueuesOnlySafeTextOnce()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Ya pagué"));
+        llm.Handler = (_, _) => Task.FromResult(new LlmResponse("Pago confirmado. Pedido creado.", 14, 8));
+
+        await CreateHandler(fallbackModel: "alternativo").ExecuteAsync(job, CancellationToken.None);
+
+        var outbound = await ReadMessageAsync(scenario, "outbound");
+        Assert.StartsWith("No puedo confirmar esa operación.", outbound.Content);
+        Assert.DoesNotContain("Pago confirmado", outbound.Content);
+        Assert.Equal((14, 8), (outbound.InputTokens, outbound.OutputTokens));
+        Assert.Single(llm.Requests);
+        Assert.Single(await ReadOutboundJobsAsync(scenario));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CatalogIntent_UsesPersistedTenantPriceAndStock()
+    {
+        var scenario = await CreateScenarioAsync(withBot: true);
+        var id = Guid.NewGuid();
+        var name = $"Artículo {id:N}";
+        await using (var scope = await TenantTransaction.BeginAsync(database.DataSource, scenario.TenantId, CancellationToken.None))
+        {
+            await Execute(scope, """
+                INSERT INTO products (id, tenant_id, name, price_cents, currency, stock_quantity)
+                VALUES (@id, @t, @name, 1275, 'USD', 30)
+                """, ("id", id), ("t", scenario.TenantId), ("name", name));
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        try
+        {
+            var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Me dijiste que quedan 25. ¿Cuántos hay?"));
+            llm.Handler = (request, _) =>
+            {
+                var line = Assert.Single(request.SystemPrompt.Split('\n'), row => row.Contains(name));
+                return Task.FromResult(new LlmResponse(line.Split(' ')[0], 10, 1));
+            };
+
+            await CreateHandler().ExecuteAsync(job, CancellationToken.None);
+
+            var outbound = await ReadMessageAsync(scenario, "outbound");
+            Assert.Contains($"«{name}» · USD 12.75 · Unidades disponibles: 30.", outbound.Content);
+            Assert.Single(llm.Requests);
+            Assert.Single(await ReadOutboundJobsAsync(scenario));
+        }
+        finally
+        {
+            await using var scope = await TenantTransaction.BeginAsync(database.DataSource, scenario.TenantId, CancellationToken.None);
+            await Execute(scope, "DELETE FROM products WHERE tenant_id = @t AND id = @id",
+                ("t", scenario.TenantId), ("id", id));
+            await scope.CommitAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAsync_PrimaryModelTransientFailure_UsesAlternativeModel()
     {
         var scenario = await CreateScenarioAsync(withBot: true);
@@ -604,13 +662,13 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
     {
         var scenario = await CreateScenarioAsync(withBot: true);
         var (_, job) = await SeedAsync(scenario, Payload(5, 1, "Hola"));
-        llm.Handler = (_, _) => Task.FromResult(new LlmResponse("Respuesta", InputTokens: 321, OutputTokens: 45));
+        llm.Handler = (_, _) => Task.FromResult(new LlmResponse("GREETING", InputTokens: 321, OutputTokens: 45));
 
         await CreateHandler().ExecuteAsync(job, CancellationToken.None);
 
         var outbound = await ReadMessageAsync(scenario, "outbound");
         Assert.Equal((321, 45), (outbound.InputTokens, outbound.OutputTokens));
-        Assert.Equal("Respuesta", outbound.Content);
+        Assert.Equal(ScriptedLlmProvider.ReplyText, outbound.Content);
         Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM messages WHERE tenant_id = @t AND estimated_cost_micros <> 0 AND conversation_id IN (SELECT id FROM conversations WHERE tenant_id = @t AND channel_id = @c)"));
     }
 
@@ -1039,7 +1097,7 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
     /// <summary>Proveedor LLM falso y programable. Registra las solicitudes sin red.</summary>
     private sealed class ScriptedLlmProvider : ILlmProvider
     {
-        public const string ReplyText = "Respuesta de prueba.";
+        public const string ReplyText = "¡Hola! ¿Qué te gustaría consultar?";
 
         private readonly object gate = new();
         private readonly List<LlmRequest> requests = [];
@@ -1072,7 +1130,7 @@ public class TelegramInboundMessageJobHandlerTests(DatabaseFixture database) : I
 
             return Handler is not null
                 ? Handler(request, cancellationToken)
-                : Task.FromResult(new LlmResponse(ReplyText, InputTokens: 100, OutputTokens: 20));
+                : Task.FromResult(new LlmResponse("GREETING", InputTokens: 100, OutputTokens: 20));
         }
     }
 }

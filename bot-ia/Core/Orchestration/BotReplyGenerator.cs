@@ -66,6 +66,32 @@ public sealed class BotReplyGenerator(
             History = history,
         };
 
+        return await GenerateRequestAsync(request, cancellationToken);
+    }
+
+    internal async Task<LlmResponse> GenerateCommercialAsync(
+        BotConfig bot,
+        string userMessage,
+        IReadOnlyList<LlmChatTurn> history,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<Product> products = bot.EnabledTools.Catalog
+            ? await productCatalog.GetActiveByTenantAsync(bot.TenantId, cancellationToken)
+            : [];
+        var policy = new CommercialReplyPolicy(bot.TenantId, products);
+        var request = new LlmRequest(bot.LlmProvider, bot.LlmModel, policy.Instructions, "Neutral", userMessage)
+        {
+            History = history,
+        };
+
+        var response = await GenerateRequestAsync(request, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return response with { Text = policy.Render(response.Text) };
+    }
+
+    private async Task<LlmResponse> GenerateRequestAsync(LlmRequest request, CancellationToken cancellationToken)
+    {
         if (generationOptions is null)
         {
             return await GenerateWithoutBudgetAsync(request, cancellationToken);

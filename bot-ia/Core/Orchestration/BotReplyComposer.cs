@@ -13,11 +13,28 @@ public sealed class BotReplyComposer(
     BotReplyGenerator replyGenerator,
     ILlmGenerationObserver? generationObserver = null)
 {
-    public async Task<ComposedReply> ComposeAsync(
+    /// <summary>Compone una respuesta del piloto sin exponer texto libre del proveedor.</summary>
+    public Task<ComposedReply> ComposeCommercialAsync(
         BotConfig bot,
         string userMessage,
         IReadOnlyList<LlmChatTurn> history,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ComposeAsync(bot, userMessage, history, cancellationToken, replyGenerator.GenerateCommercialAsync);
+
+    /// <summary>Conserva el diálogo libre del simulador legado.</summary>
+    public Task<ComposedReply> ComposeAsync(
+        BotConfig bot,
+        string userMessage,
+        IReadOnlyList<LlmChatTurn> history,
+        CancellationToken cancellationToken) =>
+        ComposeAsync(bot, userMessage, history, cancellationToken, replyGenerator.GenerateAsync);
+
+    private async Task<ComposedReply> ComposeAsync(
+        BotConfig bot,
+        string userMessage,
+        IReadOnlyList<LlmChatTurn> history,
+        CancellationToken cancellationToken,
+        Func<BotConfig, string, IReadOnlyList<LlmChatTurn>, CancellationToken, Task<LlmResponse>> generate)
     {
         ArgumentNullException.ThrowIfNull(bot);
         ArgumentNullException.ThrowIfNull(userMessage);
@@ -25,7 +42,7 @@ public sealed class BotReplyComposer(
 
         try
         {
-            var response = await replyGenerator.GenerateAsync(bot, userMessage, history, cancellationToken);
+            var response = await generate(bot, userMessage, history, cancellationToken);
             return new ComposedReply(response.Text, MessageSenderType.Bot, response);
         }
         catch (LlmProviderException exception)

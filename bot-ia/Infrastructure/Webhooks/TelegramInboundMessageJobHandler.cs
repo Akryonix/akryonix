@@ -172,14 +172,14 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
         switch (decision.Action)
         {
             case InboundReplyAction.SendOutOfHoursMessage:
-                reply = new ComposedReply(decision.OutOfHoursMessage!, MessageSenderType.System, null);
+                reply = new ComposedReply(PredefinedReplies.OutsideBusinessHours, MessageSenderType.System, null);
                 break;
             case InboundReplyAction.GenerateReply:
                 var inbound = Message.InboundText(
                     state.InboundMessageId, job.TenantId, state.ConversationId, state.Text, null, state.ReceivedAt);
                 var recent = await messages.ListRecentByConversationAsync(
                     job.TenantId, state.ConversationId, HistoryFetchLimit, cancellationToken);
-                reply = await replyComposer.ComposeAsync(
+                reply = await replyComposer.ComposeCommercialAsync(
                     bot!, state.Text, ConversationHistory.ToTurnsBefore(recent, inbound), cancellationToken);
                 break;
         }
