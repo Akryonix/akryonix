@@ -17,4 +17,5 @@ public sealed record CommercialRequest(
     DateTimeOffset Now,
     bool CatalogEnabled,
     TelegramCommand? Command,
-    CommercialIntent? Intent);
+    CommercialIntent? Intent,
+    string CustomerText = "");

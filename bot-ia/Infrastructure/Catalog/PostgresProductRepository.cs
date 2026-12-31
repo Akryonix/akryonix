@@ -143,6 +143,11 @@ public sealed class PostgresProductRepository(NpgsqlDataSource dataSource) :
             await scope.CommitAsync(cancellationToken);
             return saved;
         }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.ObjectInUse)
+        {
+            throw new ProductConflictException(
+                "No se puede cambiar el tipo (producto/servicio) de un artículo con pedidos pendientes de pago.");
+        }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             throw new ProductConflictException("Ya existe un producto con ese SKU en el tenant.");

@@ -68,17 +68,51 @@ expect_failure 'Existen productos con attributes.item_type no válido'
 [[ "$(sql -Atc "SELECT to_regclass('public.telegram_inbound_processing') IS NULL")" == t ]]
 sql -c "UPDATE public.products SET attributes = '{\"item_type\":\"service\"}' WHERE sku = 'legacy-service'"
 
-upgrade
-sql -f "$here/verify-012.sql"
 snapshot() {
     sql -Atc 'SELECT file_name, applied_at, xmin FROM public.akryonix_applied_sql ORDER BY file_name'
 }
-before=$(snapshot)
+
+# Avance 003 -> 012 (el ensayo fija la versión final con AKRYONIX_UPGRADE_TARGET) y verificación de datos.
+AKRYONIX_UPGRADE_TARGET=12 upgrade
+sql -f "$here/verify-012.sql"
+before13=$(snapshot)
+
+# Un fallo al final de 013 debe revertir todo el lote: tablas, restricción en products, función y asiento.
+sql -c 'CREATE FUNCTION public.rehearsal_noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$'
+sql -c 'CREATE TRIGGER trg_products_guard_item_type BEFORE UPDATE ON public.products
+    FOR EACH ROW EXECUTE FUNCTION public.rehearsal_noop()'
+expect_failure 'trg_products_guard_item_type'
+[[ "$(sql -Atc "SELECT to_regclass('public.orders') IS NULL AND to_regclass('public.order_items') IS NULL
+    AND to_regclass('public.inventory_movements') IS NULL
+    AND NOT EXISTS (SELECT FROM pg_constraint WHERE conname = 'uq_products_tenant_id')
+    AND to_regprocedure('public.products_guard_item_type()') IS NULL")" == t ]]
+[[ "$before13" == "$(snapshot)" ]]
+echo 'Reversión verificada: el fallo en 013 no dejó objetos ni asientos.'
+sql -c 'DROP TRIGGER trg_products_guard_item_type ON public.products' -c 'DROP FUNCTION public.rehearsal_noop()'
+
+# Avance 012 -> 013 con datos existentes: el ledger previo no cambia y se agrega solo la entrada 013.
+upgrade
+sql -f "$here/verify-013.sql"
+after13=$(snapshot)
+[[ "$(grep -c . <<<"$after13")" == 14 && "$(grep -v 013_orders <<<"$after13")" == "$before13" ]]
+
+# Segunda ejecución idempotente: no repite migraciones ni altera el ledger.
 upgrade >"$log"
 cat "$log"
-[[ "$(grep -c '^Ya aplicada:' "$log")" == 9 && "$before" == "$(snapshot)" ]]
+[[ "$(grep -c '^Ya aplicada:' "$log")" == 10 && "$after13" == "$(snapshot)" ]]
+
+# Rechazos: RLS, permisos del libro y trigger de clasificación.
 sql -c 'ALTER TABLE public.products DISABLE ROW LEVEL SECURITY'
 expect_failure 'El RLS o los permisos'
 sql -c 'ALTER TABLE public.products ENABLE ROW LEVEL SECURITY'
-[[ "$before" == "$(snapshot)" ]]
-echo 'Ensayo 003–012 correcto. La segunda ejecución conservó todas las entradas originales.'
+sql -c 'ALTER TABLE public.orders DISABLE ROW LEVEL SECURITY'
+expect_failure 'El RLS o los permisos'
+sql -c 'ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY'
+sql -c 'GRANT UPDATE ON public.inventory_movements TO akryonix_app'
+expect_failure 'Los permisos de pedidos e inventario'
+sql -c 'REVOKE UPDATE ON public.inventory_movements FROM akryonix_app'
+sql -c 'ALTER TABLE public.products DISABLE TRIGGER trg_products_guard_item_type'
+expect_failure 'La protección de clasificación'
+sql -c 'ALTER TABLE public.products ENABLE TRIGGER trg_products_guard_item_type'
+[[ "$after13" == "$(snapshot)" ]]
+echo 'Ensayo 003–013 correcto. La segunda ejecución conservó todas las entradas originales.'

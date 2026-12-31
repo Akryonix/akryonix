@@ -74,9 +74,29 @@ public sealed class CommercialExecutor(TelegramAdminAllowlist? adminAllowlist = 
         var first = intent.Steps[0];
         if (first.Kind is OrderIntentKind.Add or OrderIntentKind.Set)
         {
-            return first.OrderNumber is { } number
+            if (first.OrderNumber is not { } number)
+            {
+                return await OrderFlows.ChangeDraftAsync(scope, request, intent.Steps, ct);
+            }
+
+            // Modificar un pedido confirmado exige que el cliente nombre ese pedido: la IA sola no basta.
+            return CustomerIntentGuard.MentionsOrderNumber(request.CustomerText, number)
                 ? await OrderFlows.ModifyConfirmedAsync(scope, request, number, intent.Steps, ct)
-                : await OrderFlows.ChangeDraftAsync(scope, request, intent.Steps, ct);
+                : OrderMessages.ModificationRequired;
+        }
+
+        // Efectos sobre inventario: se exige el texto real del cliente, sin importar lo que clasifique la IA.
+        if (first.Kind == OrderIntentKind.Confirm && !CustomerIntentGuard.IsExplicitConfirmation(request.CustomerText))
+        {
+            return OrderMessages.ConfirmationRequired;
+        }
+
+        if (first.Kind == OrderIntentKind.Cancel &&
+            (!CustomerIntentGuard.ExpressesCancellation(request.CustomerText) ||
+                (first.OrderNumber is { } cancelNumber &&
+                    !CustomerIntentGuard.MentionsOrderNumber(request.CustomerText, cancelNumber))))
+        {
+            return OrderMessages.CancellationRequired;
         }
 
         return first.Kind switch

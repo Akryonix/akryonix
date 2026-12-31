@@ -27,6 +27,18 @@ public static class OrderMessages
     public const string NothingToConfirm =
         "No tienes un pedido pendiente de confirmación. Dime qué quieres y te muestro el resumen primero.";
 
+    /// <summary>La IA propuso confirmar pero el cliente no confirmó de forma explícita.</summary>
+    public const string ConfirmationRequired =
+        "Para reservar tu pedido necesito tu confirmación explícita del resumen. Responde «confirmo» si todo está bien. No reservé nada.";
+
+    /// <summary>La IA propuso cancelar pero el cliente no lo pidió de forma explícita.</summary>
+    public const string CancellationRequired =
+        "Para cancelar un pedido necesito una petición explícita, por ejemplo «cancelar pedido #12». No cancelé nada.";
+
+    /// <summary>La IA propuso modificar un pedido confirmado sin que el cliente lo nombrara.</summary>
+    public const string ModificationRequired =
+        "Para cambiar un pedido ya confirmado indícame su número, por ejemplo «pedido #12: agrega 2 unidades». No modifiqué nada.";
+
     /// <summary>Borrador descartado.</summary>
     public const string DraftDiscarded = "Descarté tu borrador. No se reservó ni se cobró nada.";
 

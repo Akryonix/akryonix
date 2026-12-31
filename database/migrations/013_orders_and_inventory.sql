@@ -2,7 +2,7 @@
 -- Akryonix - Pedidos transaccionales e inventario compartido (ACR-PILOT-S2)
 -- Requisitos: migraciones 001 a 012 aplicadas. PostgreSQL 16+.
 --
--- Añade:
+-- Añade (también un trigger que protege la clasificación de artículos con pedidos pendientes):
 --   * orders: borrador persistente (draft), pedido confirmado pendiente de
 --     verificación manual de pago (pending_payment) y cancelado (cancelled).
 --   * order_items: líneas con instantánea de nombre y precio en centavos.
@@ -141,5 +141,39 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON orders TO akryonix_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON order_items TO akryonix_app;
 -- El libro es append-only para la aplicación: sin UPDATE ni DELETE directos.
 GRANT SELECT, INSERT ON inventory_movements TO akryonix_app;
+
+-- La clasificación producto/servicio no cambia mientras el artículo esté en un pedido pendiente de pago
+-- (hay unidades reservadas o una promesa vigente). La función corre como propietario para leer pedidos
+-- sin depender de app.current_tenant y filtra siempre por el tenant del producto. El UPDATE ya tiene
+-- bloqueado el producto, y confirmar/cancelar bloquea el mismo producto, por lo que ambos se serializan.
+CREATE FUNCTION products_guard_item_type() RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = public, pg_catalog
+AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM order_items AS item
+        JOIN orders AS o ON o.tenant_id = item.tenant_id AND o.id = item.order_id
+        WHERE item.tenant_id = OLD.tenant_id
+          AND item.product_id = OLD.id
+          AND o.status = 'pending_payment'
+    ) THEN
+        RAISE EXCEPTION 'No se puede cambiar el tipo de un artículo con pedidos pendientes de pago.'
+            USING ERRCODE = '55006';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION products_guard_item_type() OWNER TO akryonix_owner;
+REVOKE ALL ON FUNCTION products_guard_item_type() FROM PUBLIC;
+
+CREATE TRIGGER trg_products_guard_item_type
+    BEFORE UPDATE OF item_type ON products
+    FOR EACH ROW
+    WHEN (OLD.item_type IS DISTINCT FROM NEW.item_type)
+    EXECUTE FUNCTION products_guard_item_type();
 
 COMMIT;

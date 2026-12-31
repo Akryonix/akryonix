@@ -153,9 +153,14 @@ internal static class OrderFlows
             return await ProblemsAsync(scope, request, problems, products, OrderMessages.ReservationFailedHeader, ct);
         }
 
-        // Precios actuales: si cambiaron desde el resumen, se vuelve a presentar sin confirmar.
+        // El resumen debe seguir vigente línea por línea (precio, clasificación y moneda) y en total:
+        // si algo cambió desde que se presentó, se vuelve a presentar sin reservar nada.
         var liveTotal = lines.Values.Sum(line => (long)products[line.ProductId].PriceCents * line.Quantity);
-        if (liveTotal != draft.SummarizedTotal)
+        var staleLine = lines.Values.Any(line =>
+            products[line.ProductId].PriceCents != line.UnitPriceCents ||
+            products[line.ProductId].ItemType != line.ItemType ||
+            products[line.ProductId].Currency != draft.Currency);
+        if (staleLine || liveTotal != draft.SummarizedTotal)
         {
             var refreshed = await RefreshDraftPricesAsync(scope, request, draft, ct);
             return refreshed is null ? OrderMessages.EmptyDraft : OrderMessages.PriceChanged(refreshed);

@@ -18,6 +18,10 @@ Resend permanecen deshabilitados durante el corte.
    eliminar el webhook al arrancar. Si había un webhook activo, retíralo sin descartar actualizaciones
    pendientes. Registra el despliegue anterior, el estado del webhook y las referencias a secretos.
    Toma un respaldo verificable después de detener las escrituras, según la sección de respaldo.
+   **El sandbox legado debe permanecer deshabilitado durante todo el despliegue y después de él**: no
+   crees ni reinicies su servicio, no lo ejecutes con el token del piloto y verifica que no haya
+   procesos de `Sandbox.Telegram` activos antes de registrar el webhook. Convive mal con el webhook
+   y con el worker (compite por las actualizaciones y puede retirar el webhook).
 3. **Migrar antes de publicar la nueva API.** Desde un ejecutor administrativo controlado con acceso
    directo al PostgreSQL objetivo, confirma el destino con `SELECT current_database(), current_user;`.
    Ejecuta desde el checkout de la versión elegida:
@@ -30,7 +34,7 @@ Resend permanecen deshabilitados durante el corte.
    `PGPORT` según el servicio y suministra la credencial existente mediante `PGPASSFILE` protegido
    o `PGPASSWORD` efímero. Configura SSL conforme al punto de acceso, con verificación de identidad
    para conexiones fuera de la red privada. Evita compartir la conexión en argumentos, historial o logs.
-   Espera el mensaje «Actualización hasta 012 confirmada». Revisa que el ledger tenga las doce entradas
+   Espera el mensaje «Actualización hasta 013 confirmada». Revisa que el ledger tenga las trece entradas
    de migraciones preservando las entradas históricas de seeds.
 4. **Validar la base y activar solo la API.** Prueba que `akryonix_api` conecta, sin permisos de dueño
    ni `BYPASSRLS`. Comprueba que existen cuentas de prueba verificadas y autorizadas, con credencial
@@ -49,7 +53,7 @@ Resend permanecen deshabilitados durante el corte.
 ## Qué valida el script de migración
 
 Requiere el ledger original `public.akryonix_applied_sql` y un prefijo contiguo de
-`migrations/...` desde 001 que llegue al menos a 003. Reconoce los nombres exactos hasta 012.
+`migrations/...` desde 001 que llegue al menos a 003. Reconoce los nombres exactos hasta 013.
 Comprueba evidencia de catálogo de cada migración y el aislamiento de los roles y tablas
 operativas. Las entradas de seeds quedan intactas. Un ledger ausente, una migración fuera del
 prefijo o evidencia de esquema incompatible detienen la ejecución. No rellenes asientos a
@@ -116,9 +120,9 @@ sesiones se verifican en PostgreSQL. La clave global `X-Api-Key` dejó de ser un
   Un dump de base no incluye los roles del clúster. Protege el archivo como datos del piloto.
 - Si el script falla, conserva los servicios detenidos y verifica el ledger y el catálogo. El lote
   debe quedar revertido. Investiga y repite únicamente con evidencia y una copia de respaldo.
-- Si falla el corte después de confirmar 012, detén el worker, los escritores y la recepción del
+- Si falla el corte después de confirmar 013, detén el worker, los escritores y la recepción del
   webhook. Si el problema es solo de la aplicación, usa una revisión comprobada como compatible
-  con 012. Para volver a 003, restaura el respaldo previo en un destino separado, verifica roles,
+  con 013. Para volver a 003, restaura el respaldo previo en un destino separado, verifica roles,
   datos y ledger, y redirige el despliegue anterior solo tras aprobación. Reconcilia el tráfico
   y los cambios posteriores al respaldo antes de conmutar. Arranca el sandbox legado únicamente
   si se aprobó volver a long polling y el webhook ya está retirado.
@@ -130,5 +134,7 @@ administrativo de pruebas. Desde un cliente Linux con acceso local a PostgreSQL,
 `PGHOST` en loopback IPv4, el puerto y las credenciales de la instancia, y ejecuta
 `bash infra/railway/tests/rehearse-upgrade.sh`. Usa una base aleatoria, aplica 001–003, inserta
 datos sintéticos, comprueba rechazos por discrepancia y bloqueo, verifica la reversión de un fallo
-en 008 y realiza el avance y la repetición a 012. El ensayo elimina solo la base que creó.
+en 008 y realiza el avance 003 → 012, la reversión de un fallo inyectado en 013, el avance 012 → 013 con datos
+existentes (RLS, claves foráneas, restricciones, libro de inventario append-only y protección de clasificación),
+y la repetición idempotente. El ensayo elimina solo la base que creó.
 Construye la imagen desde la raíz con `docker build -f bot-ia/Api/Dockerfile .`.

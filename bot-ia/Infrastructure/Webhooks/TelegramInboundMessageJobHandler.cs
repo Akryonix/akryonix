@@ -190,6 +190,20 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
                     break;
                 }
 
+                // «confirmo» sobre un resumen pendiente se resuelve de forma determinista, sin llamar al modelo.
+                if (bot!.EnabledTools.Catalog &&
+                    Akryonix.BotIa.Core.Orders.CustomerIntentGuard.IsExplicitConfirmation(state.Text) &&
+                    await OrderStore.HasPendingConfirmationAsync(dataSource, job.TenantId, state.ContactId, cancellationToken))
+                {
+                    commercial = new PlannedCommercial(
+                        null,
+                        new Akryonix.BotIa.Core.Orders.CommercialIntent(
+                            [new Akryonix.BotIa.Core.Orders.OrderIntent(Akryonix.BotIa.Core.Orders.OrderIntentKind.Confirm, null, [])]),
+                        null,
+                        MessageSenderType.System);
+                    break;
+                }
+
                 var recent = await messages.ListRecentByConversationAsync(
                     job.TenantId, state.ConversationId, HistoryFetchLimit, cancellationToken);
                 var draftState = bot!.EnabledTools.Catalog &&
@@ -389,7 +403,7 @@ public sealed class TelegramInboundMessageJobHandler : IJobHandler
                 scope,
                 new CommercialRequest(
                     job.TenantId, state.ChannelId, state.ContactId, state.ChatId, state.Id, now,
-                    catalogEnabled, commercial.Command, commercial.Intent),
+                    catalogEnabled, commercial.Command, commercial.Intent, state.Text),
                 cancellationToken);
             reply = new ComposedReply(
                 text,

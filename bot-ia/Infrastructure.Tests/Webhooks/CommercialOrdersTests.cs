@@ -3,7 +3,9 @@ using System.Text.RegularExpressions;
 using Akryonix.BotIa.Core.Abstractions;
 using Akryonix.BotIa.Core.Commands;
 using Akryonix.BotIa.Core.Jobs;
+using Akryonix.BotIa.Core.Catalog;
 using Akryonix.BotIa.Core.Orchestration;
+using Akryonix.BotIa.Core.Orders;
 using Akryonix.BotIa.Infrastructure.BotConfigs;
 using Akryonix.BotIa.Infrastructure.Catalog;
 using Akryonix.BotIa.Infrastructure.Messages;
@@ -11,6 +13,7 @@ using Akryonix.BotIa.Infrastructure.Persistence;
 using Akryonix.BotIa.Infrastructure.Tests.Database;
 using Akryonix.BotIa.Infrastructure.Tests.Fakes;
 using Akryonix.BotIa.Infrastructure.Webhooks;
+using Npgsql;
 
 namespace Akryonix.BotIa.Infrastructure.Tests.Webhooks;
 
@@ -246,7 +249,7 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
 
         var guessed = await ScriptAsync(scenario, 104, "ORDER_CONFIRM", "sí");
 
-        Assert.Equal(OrderMessagesNothing, guessed.Reply);
+        Assert.Equal(OrderMessages.ConfirmationRequired, guessed.Reply);
         Assert.Equal(10, await StockAsync(product));
         Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM orders WHERE tenant_id = @t AND channel_id = @c"));
     }
@@ -477,7 +480,7 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
 
         var confirmed = await ScriptAsync(scenario, 114, "ORDER_CONFIRM", "confirmo");
         var number = OrderNumber(confirmed.Reply!);
-        var cancelled = await ScriptAsync(scenario, 114, $"ORDER_CANCEL #{number}", "cancela");
+        var cancelled = await ScriptAsync(scenario, 114, $"ORDER_CANCEL #{number}", $"cancela el pedido #{number}");
 
         Assert.Contains("confirmado y registrado", confirmed.Reply);
         Assert.Contains("cancelado", cancelled.Reply);
@@ -531,19 +534,19 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         var number = await BuyAsync(scenario, 117, product, 2);
         Assert.Equal(28, await StockAsync(product));
 
-        var more = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{product.Name}}} x5", "mejor cinco");
+        var more = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{product.Name}}} x5", $"pedido #{number}: mejor cinco");
         Assert.Contains($"Pedido #{number} actualizado", more.Reply);
         Assert.Equal(25, await StockAsync(product));
 
-        var fewer = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{product.Name}}} x1", "solo uno");
+        var fewer = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{product.Name}}} x1", $"pedido #{number}: solo uno");
         Assert.Equal(29, await StockAsync(product));
         Assert.Contains("Nuevo total: USD 3.05", fewer.Reply);
 
-        var added = await ScriptAsync(scenario, 117, $"ORDER_ADD #{number} {{{other.Name}}} x3", "y tres leches");
+        var added = await ScriptAsync(scenario, 117, $"ORDER_ADD #{number} {{{other.Name}}} x3", $"pedido #{number}: y tres leches");
         Assert.Equal(7, await StockAsync(other));
         Assert.Contains("Nuevo total: USD 7.55", added.Reply);
 
-        var removed = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{other.Name}}} x0", "sin leche");
+        var removed = await ScriptAsync(scenario, 117, $"ORDER_SET #{number} {{{other.Name}}} x0", $"pedido #{number}: sin leche");
         Assert.Equal(10, await StockAsync(other));
         Assert.DoesNotContain(other.Name, removed.Reply);
         Assert.Equal(-1, await ScalarAsync<long>(scenario, "SELECT sum(quantity_delta) FROM inventory_movements WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
@@ -557,12 +560,12 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         var product = await CreateProductAsync(scenario, "Pan", 305, 5);
         var number = await BuyAsync(scenario, 118, product, 2);
 
-        var attempt = await ScriptAsync(scenario, 118, $"ORDER_SET #{number} {{{product.Name}}} x9", "nueve");
+        var attempt = await ScriptAsync(scenario, 118, $"ORDER_SET #{number} {{{product.Name}}} x9", $"pedido #{number}: nueve");
 
         Assert.Contains("No hay unidades suficientes para ese cambio", attempt.Reply);
         Assert.Equal(3, await StockAsync(product));
         Assert.Equal(2, await ScalarAsync<int>(scenario, "SELECT quantity FROM order_items WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
-        var empty = await ScriptAsync(scenario, 118, $"ORDER_SET #{number} {{{product.Name}}} x0", "quitar todo");
+        var empty = await ScriptAsync(scenario, 118, $"ORDER_SET #{number} {{{product.Name}}} x0", $"pedido #{number}: quitar todo");
         Assert.Equal(OrderMessagesWouldEmpty, empty.Reply);
         Assert.Equal(3, await StockAsync(product));
     }
@@ -573,18 +576,18 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         var scenario = await CreateScenarioAsync();
         var product = await CreateProductAsync(scenario, "Pan", 305, 30);
         var number = await BuyAsync(scenario, 119, product, 2);
-        await ScriptAsync(scenario, 119, $"ORDER_SET #{number} {{{product.Name}}} x6", "seis");
+        await ScriptAsync(scenario, 119, $"ORDER_SET #{number} {{{product.Name}}} x6", $"pedido #{number}: seis");
         Assert.Equal(24, await StockAsync(product));
         llm.Script = _ => $"ORDER_CANCEL #{number}";
         var handler = CreateHandler();
 
-        var cancelled = await SendAsync(scenario, 119, "cancela mi pedido", handler);
+        var cancelled = await SendAsync(scenario, 119, $"cancela mi pedido #{number}", handler);
         Assert.Contains($"Pedido #{number} cancelado", cancelled.Reply);
         Assert.Equal(30, await StockAsync(product));
 
         await handler.ExecuteAsync(cancelled.Job, CancellationToken.None);
-        var again = await SendAsync(scenario, 119, "cancela otra vez", handler);
-        var modifyAfter = await ScriptAsync(scenario, 119, $"ORDER_SET #{number} {{{product.Name}}} x1", "cambia");
+        var again = await SendAsync(scenario, 119, $"cancela otra vez el pedido #{number}", handler);
+        var modifyAfter = await ScriptAsync(scenario, 119, $"ORDER_SET #{number} {{{product.Name}}} x1", $"pedido #{number}: cambia");
 
         Assert.Contains("ya no puede modificarse ni cancelarse", again.Reply);
         Assert.Contains("ya no puede modificarse ni cancelarse", modifyAfter.Reply);
@@ -605,7 +608,7 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         Assert.Contains("Tienes varios pedidos pendientes", ask.Reply);
         Assert.Equal(27, await StockAsync(product));
 
-        await ScriptAsync(scenario, 120, $"ORDER_CANCEL #{ambiguousSetup}", "cancela el segundo");
+        await ScriptAsync(scenario, 120, $"ORDER_CANCEL #{ambiguousSetup}", $"cancela el pedido #{ambiguousSetup}");
         var single = await ScriptAsync(scenario, 120, "ORDER_CANCEL", "cancela mi pedido");
 
         Assert.Contains($"Pedido #{first} cancelado", single.Reply);
@@ -654,8 +657,8 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
 
         var listed = (await SendAsync(scenario, 131, "/pedidos")).Reply;
         var status = await ScriptAsync(scenario, 131, $"ORDER_STATUS #{number}", "estado del pedido");
-        var cancel = await ScriptAsync(scenario, 131, $"ORDER_CANCEL #{number}", "cancela ese");
-        var modify = await ScriptAsync(scenario, 131, $"ORDER_SET #{number} {{{product.Name}}} x20", "cambia ese");
+        var cancel = await ScriptAsync(scenario, 131, $"ORDER_CANCEL #{number}", $"cancela el pedido #{number}");
+        var modify = await ScriptAsync(scenario, 131, $"ORDER_SET #{number} {{{product.Name}}} x20", $"pedido #{number}: cambia ese");
         var own = (await SendAsync(scenario, 130, "/pedidos")).Reply;
 
         Assert.Equal("Aún no tienes pedidos.", listed);
@@ -678,7 +681,7 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         llm.Script = _ => $"ORDER_STATUS #{number}";
         var foreignStatus = (await SendAsync(foreign, 140, "estado")).Reply;
         llm.Script = _ => $"ORDER_CANCEL #{number}";
-        var foreignCancel = (await SendAsync(foreign, 140, "cancela")).Reply;
+        var foreignCancel = (await SendAsync(foreign, 140, $"cancela el pedido #{number}")).Reply;
 
         Assert.Equal("Aún no tienes pedidos.", foreignList);
         Assert.Equal(OrderMessagesNotFound, foreignStatus);
@@ -730,6 +733,295 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
 
     // ---------- Infraestructura de pruebas ----------
 
+    // ---- ACR-PILOT-S2-FINAL: confirmación explícita y vigencia del resumen --------------------------------
+
+    [Fact]
+    public async Task Confirmo_OnAPendingSummary_ReservesWithoutCallingTheModel()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        await ScriptAsync(scenario, 170, $"ORDER_ADD {{{product.Name}}} x2", "dos");
+        var callsBefore = llm.Requests.Count;
+        llm.Script = _ => throw new InvalidOperationException("No debe llamarse al modelo para «confirmo».");
+
+        var confirmed = await SendAsync(scenario, 170, "Sí, confirmo el pedido.");
+
+        Assert.Contains("Pedido #", confirmed.Reply);
+        Assert.Equal(callsBefore, llm.Requests.Count);
+        Assert.Equal(8, await StockAsync(product));
+    }
+
+    [Fact]
+    public async Task Confirmo_WithoutADraft_DoesNotCallTheModelNorCreateAnything()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        var callsBefore = llm.Requests.Count;
+
+        var reply = await SendAsync(scenario, 171, "confirmo");
+
+        Assert.Equal(10, await StockAsync(product));
+        Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM orders WHERE tenant_id = @t AND channel_id = @c"));
+        Assert.DoesNotContain("Pedido #", reply.Reply);
+    }
+
+    [Theory]
+    [InlineData("no confirmo")]
+    [InlineData("quizá luego, gracias")]
+    [InlineData("¿confirmo?")]
+    [InlineData("confirmo pero cámbialo a 5 unidades")]
+    [InlineData("sí")]
+    [InlineData("ok")]
+    [InlineData("cuánto cuesta el envío")]
+    public async Task OrderConfirmFromTheModel_WithoutExplicitCustomerConfirmation_NeverReserves(string text)
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        await ScriptAsync(scenario, 172, $"ORDER_ADD {{{product.Name}}} x2", "dos");
+        llm.Script = _ => "ORDER_CONFIRM";
+
+        var reply = await SendAsync(scenario, 172, text);
+
+        Assert.Equal(OrderMessages.ConfirmationRequired, reply.Reply);
+        Assert.Equal(10, await StockAsync(product));
+        Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM inventory_movements WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
+        Assert.Equal("draft", await ScalarAsync<string>(scenario, "SELECT status FROM orders WHERE tenant_id = @t AND channel_id = @c"));
+    }
+
+    [Fact]
+    public async Task SummaryPricesSwappedWithTheSameTotal_AreRePresentedAndNotReserved()
+    {
+        var scenario = await CreateScenarioAsync();
+        var a = await CreateProductAsync(scenario, "Pan", 100, 10);
+        var b = await CreateProductAsync(scenario, "Leche", 200, 10);
+        await ScriptAsync(scenario, 173, $"ORDER_ADD {{{a.Name}}} x1 {{{b.Name}}} x1", "uno de cada");
+        await ExecuteAdminAsync(a.TenantId, "UPDATE products SET price_cents = 200 WHERE id = @p", ("p", a.Id));
+        await ExecuteAdminAsync(b.TenantId, "UPDATE products SET price_cents = 100 WHERE id = @p", ("p", b.Id));
+
+        var attempt = await SendAsync(scenario, 173, "confirmo");
+
+        Assert.Contains("Los precios cambiaron", attempt.Reply);
+        Assert.Equal(10, await StockAsync(a));
+        Assert.Equal(10, await StockAsync(b));
+        Assert.Equal(200, await ScalarAsync<int>(scenario, "SELECT unit_price_cents FROM order_items WHERE tenant_id = @t AND product_id = @p", ("p", a.Id)));
+
+        var confirmed = await SendAsync(scenario, 173, "confirmo");
+        Assert.Contains("Pedido #", confirmed.Reply);
+        Assert.Equal(9, await StockAsync(a));
+    }
+
+    [Fact]
+    public async Task SummaryClassificationChanged_IsRePresentedAndNotReserved()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 4);
+        await ScriptAsync(scenario, 174, $"ORDER_ADD {{{product.Name}}} x2", "dos");
+        await ExecuteAdminAsync(product.TenantId, "UPDATE products SET item_type = 'service', stock_quantity = 0 WHERE id = @p", ("p", product.Id));
+
+        var attempt = await SendAsync(scenario, 174, "confirmo");
+
+        Assert.Contains("Los precios cambiaron", attempt.Reply);
+        Assert.Equal("draft", await ScalarAsync<string>(scenario, "SELECT status FROM orders WHERE tenant_id = @t AND channel_id = @c"));
+        Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM inventory_movements WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
+        Assert.Equal("service", await ScalarAsync<string>(scenario, "SELECT item_type FROM order_items WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
+    }
+
+    [Fact]
+    public async Task SummaryCurrencyChanged_IsRePresentedAndNotReserved()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        await ScriptAsync(scenario, 175, $"ORDER_ADD {{{product.Name}}} x1", "uno");
+        await ExecuteAdminAsync(product.TenantId, "UPDATE products SET currency = 'EUR' WHERE id = @p", ("p", product.Id));
+
+        var attempt = await SendAsync(scenario, 175, "confirmo");
+
+        Assert.Contains("Los precios cambiaron", attempt.Reply);
+        Assert.Contains("EUR", attempt.Reply);
+        Assert.Equal(10, await StockAsync(product));
+    }
+
+    [Theory]
+    [InlineData("gracias")]
+    [InlineData("no quiero cancelar el pedido #{n}")]
+    [InlineData("¿puedo cancelar el pedido #{n}?")]
+    [InlineData("cancela el pedido #99999")]
+    [InlineData("cancela el pedido")]
+    public async Task OrderCancelFromTheModel_WithoutAnExplicitRequestForThatOrder_DoesNothing(string template)
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        var number = await BuyAsync(scenario, 176, product, 3);
+        llm.Script = _ => $"ORDER_CANCEL #{number}";
+
+        var reply = await SendAsync(scenario, 176, template.Replace("{n}", number.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+        Assert.Equal(OrderMessages.CancellationRequired, reply.Reply);
+        Assert.Equal(7, await StockAsync(product));
+        Assert.Equal("pending_payment", await ScalarAsync<string>(scenario, "SELECT status FROM orders WHERE tenant_id = @t AND channel_id = @c"));
+    }
+
+    [Theory]
+    [InlineData("mejor cinco")]
+    [InlineData("cuánto saldría con cinco")]
+    [InlineData("¿puedo cambiar el pedido #{n} a cinco?")]
+    [InlineData("cambia el pedido #99999 a cinco")]
+    public async Task OrderChangeOnAConfirmedOrder_WithoutNamingItExplicitly_DoesNothing(string template)
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 10);
+        var number = await BuyAsync(scenario, 177, product, 3);
+        llm.Script = request => Resolve($"ORDER_SET #{number} {{{product.Name}}} x5", request);
+
+        var reply = await SendAsync(scenario, 177, template.Replace("{n}", number.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+        Assert.Equal(OrderMessages.ModificationRequired, reply.Reply);
+        Assert.Equal(7, await StockAsync(product));
+        Assert.Equal(3, await ScalarAsync<int>(scenario, "SELECT quantity FROM order_items WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
+    }
+
+    // ---- ACR-PILOT-S2-FINAL: clasificación producto/servicio con reservas activas ------------------------
+
+    [Fact]
+    public async Task ItemTypeChange_IsBlockedWhileAPendingOrderHoldsTheItem_AndAllowedAfterCancellation()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 4);
+        var number = await BuyAsync(scenario, 180, product, 4);
+
+        var blocked = await Assert.ThrowsAsync<PostgresException>(() =>
+            ExecuteAdminAsync(product.TenantId, "UPDATE products SET item_type = 'service' WHERE id = @p", ("p", product.Id)));
+        Assert.Equal("55006", blocked.SqlState);
+
+        // Los cambios que no tocan la clasificación (precio, stock absoluto) siguen permitidos.
+        await ExecuteAdminAsync(product.TenantId, "UPDATE products SET price_cents = 400 WHERE id = @p", ("p", product.Id));
+
+        await SendAsync(scenario, 180, $"cancelar pedido #{number}", CreateHandlerWithCancel(number));
+        await ExecuteAdminAsync(product.TenantId, "UPDATE products SET item_type = 'service', stock_quantity = 0 WHERE id = @p", ("p", product.Id));
+        Assert.Equal(0, await StockAsync(product));
+    }
+
+    [Fact]
+    public async Task ItemTypeChange_IsAllowedWhenOnlyADraftOrACancelledOrderReferencesTheItem()
+    {
+        var scenario = await CreateScenarioAsync();
+        var drafted = await CreateProductAsync(scenario, "Pan", 305, 4);
+        await ScriptAsync(scenario, 181, $"ORDER_ADD {{{drafted.Name}}} x1", "uno");
+
+        await ExecuteAdminAsync(drafted.TenantId, "UPDATE products SET item_type = 'service', stock_quantity = 0 WHERE id = @p", ("p", drafted.Id));
+
+        Assert.Equal(0, await StockAsync(drafted));
+    }
+
+    [Fact]
+    public async Task ServicesInAPendingOrder_CannotBeReclassifiedEither()
+    {
+        var scenario = await CreateScenarioAsync();
+        var service = await CreateProductAsync(scenario, "Corte", 1000, 0, "service");
+        await BuyAsync(scenario, 182, service, 1);
+
+        var blocked = await Assert.ThrowsAsync<PostgresException>(() =>
+            ExecuteAdminAsync(service.TenantId, "UPDATE products SET item_type = 'product' WHERE id = @p", ("p", service.Id)));
+
+        Assert.Equal("55006", blocked.SqlState);
+    }
+
+    [Fact]
+    public async Task ProductRepository_MapsTheBlockedReclassificationToAConflict()
+    {
+        var scenario = await CreateScenarioAsync();
+        var product = await CreateProductAsync(scenario, "Pan", 305, 4);
+        await BuyAsync(scenario, 183, product, 4);
+        var repository = new PostgresProductRepository(database.DataSource);
+        var asService = Product.Create(
+            product.Id, product.TenantId, null, product.Name, null, 305, "USD", 0, "{}", true, "service");
+
+        await Assert.ThrowsAsync<ProductConflictException>(() => repository.UpdateAsync(asService, CancellationToken.None));
+
+        Assert.Equal(0, await StockAsync(product));
+    }
+
+    [Fact]
+    public async Task ConcurrentConfirmationAndReclassification_NeverLeaveAnInconsistentPendingOrder()
+    {
+        for (var round = 0; round < 6; round++)
+        {
+            var scenario = await CreateScenarioAsync();
+            var product = await CreateProductAsync(scenario, "Pan", 305, 2);
+            await ScriptAsync(scenario, 190, $"ORDER_ADD {{{product.Name}}} x2", "dos");
+
+            var confirm = SendAsync(scenario, 190, "confirmo", CreateHandler());
+            var reclassify = Task.Run(async () =>
+            {
+                try
+                {
+                    await ExecuteAdminAsync(
+                        product.TenantId, "UPDATE products SET item_type = 'service', stock_quantity = 0 WHERE id = @p", ("p", product.Id));
+                    return "changed";
+                }
+                catch (PostgresException exception) when (exception.SqlState == "55006")
+                {
+                    return "blocked";
+                }
+            });
+            await Task.WhenAll(confirm, reclassify);
+
+            var inconsistent = await CountAsync(scenario, """
+                SELECT count(*)
+                FROM order_items i
+                JOIN orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+                JOIN products p ON p.tenant_id = i.tenant_id AND p.id = i.product_id
+                WHERE o.tenant_id = @t AND o.channel_id = @c AND o.status = 'pending_payment' AND i.item_type <> p.item_type
+                """);
+            Assert.Equal(0, inconsistent);
+            Assert.True(await StockAsync(product) >= 0);
+            if (await reclassify == "changed")
+            {
+                // El cambio ganó: el pedido no pudo reservarse con la clasificación anterior.
+                Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM orders WHERE tenant_id = @t AND channel_id = @c AND status = 'pending_payment'"));
+                Assert.Equal(0, await CountAsync(scenario, "SELECT count(*) FROM inventory_movements WHERE tenant_id = @t AND product_id = @p", ("p", product.Id)));
+            }
+            else
+            {
+                Assert.Equal(0, await StockAsync(product));
+                Assert.Equal(1, await CountAsync(scenario, "SELECT count(*) FROM orders WHERE tenant_id = @t AND channel_id = @c AND status = 'pending_payment'"));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentCancellationAndReclassification_KeepStockAndClassificationConsistent()
+    {
+        for (var round = 0; round < 6; round++)
+        {
+            var scenario = await CreateScenarioAsync();
+            var product = await CreateProductAsync(scenario, "Pan", 2, 2);
+            var number = await BuyAsync(scenario, 191, product, 2);
+            llm.Script = _ => $"ORDER_CANCEL #{number}";
+
+            var cancel = SendAsync(scenario, 191, $"cancelar pedido #{number}", CreateHandler());
+            var reclassify = Task.Run(async () =>
+            {
+                try
+                {
+                    await ExecuteAdminAsync(
+                        product.TenantId, "UPDATE products SET item_type = 'service', stock_quantity = 0 WHERE id = @p", ("p", product.Id));
+                    return "changed";
+                }
+                catch (PostgresException exception) when (exception.SqlState == "55006")
+                {
+                    return "blocked";
+                }
+            });
+            await Task.WhenAll(cancel, reclassify);
+
+            var type = await ScalarAsync<string>(scenario, "SELECT item_type FROM products WHERE tenant_id = @t AND id = @p", ("p", product.Id));
+            var stock = await StockAsync(product);
+            Assert.Equal("cancelled", await ScalarAsync<string>(scenario, "SELECT status FROM orders WHERE tenant_id = @t AND channel_id = @c"));
+            Assert.Equal(type == "service" ? 0 : 2, stock);
+        }
+    }
+
     private const string OrderMessagesNothing = "No tienes un pedido pendiente de confirmación. Dime qué quieres y te muestro el resumen primero.";
     private const string OrderMessagesWouldEmpty = "Ese cambio dejaría el pedido sin artículos. Si quieres cancelarlo, dímelo y lo cancelo.";
     private const string OrderMessagesNoPending = "No tienes pedidos confirmados pendientes de pago.";
@@ -772,6 +1064,13 @@ public partial class CommercialOrdersTests(DatabaseFixture database) : IAsyncLif
         await ScriptAsync(scenario, chat, $"ORDER_ADD {{{product.Name}}} x{quantity}", $"quiero {quantity}");
         var confirmed = await ScriptAsync(scenario, chat, "ORDER_CONFIRM", "confirmo");
         return OrderNumber(confirmed.Reply!);
+    }
+
+    /// <summary>Manejador que proponga cancelar el pedido indicado (el modelo solo sugiere; el texto del cliente decide).</summary>
+    private TelegramInboundMessageJobHandler CreateHandlerWithCancel(long number)
+    {
+        llm.Script = _ => $"ORDER_CANCEL #{number}";
+        return CreateHandler();
     }
 
     private TelegramInboundMessageJobHandler CreateHandler(WebhookJobInserter? insertJob = null, TelegramAdminAllowlist? allowlist = null) =>

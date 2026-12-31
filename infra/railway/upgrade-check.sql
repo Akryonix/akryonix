@@ -30,7 +30,7 @@ BEGIN
             WHERE (expected.version IS NULL AND ledger.file_name NOT LIKE 'seeds/%.sql')
                 OR expected.version > prefix OR ledger.applied_at IS NULL) OR
         EXISTS (SELECT FROM public.akryonix_applied_sql GROUP BY file_name HAVING count(*) > 1) THEN
-        RAISE EXCEPTION 'El ledger no contiene un prefijo válido de las migraciones 001–012.';
+        RAISE EXCEPTION 'El ledger no contiene un prefijo válido de las migraciones 001–013.';
     END IF;
 
     IF NOT EXISTS (SELECT FROM pg_roles WHERE oid = app_oid AND rolcanlogin
@@ -51,7 +51,8 @@ BEGIN
                 'auth_get_account_summary']),
             (11, ARRAY['auth_get_login_account', 'auth_create_verified_session']),
             (12, ARRAY['auth_google_create_login_challenge', 'auth_google_create_link_challenge', 'auth_google_login',
-                'auth_google_link'])
+                'auth_google_link']),
+            (13, ARRAY['products_guard_item_type'])
         ), checks(version, evidence) AS (VALUES
             (1, ARRAY[to_regclass('public.tenants') IS NOT NULL, to_regclass('public.users') IS NOT NULL,
                 to_regclass('public.products') IS NOT NULL, to_regclass('public.jobs') IS NOT NULL,
@@ -82,7 +83,11 @@ BEGIN
             (11, ARRAY[EXISTS (SELECT FROM columns WHERE attrelid = to_regclass('public.auth_accounts')
                 AND attname = 'credential_version')]),
             (12, ARRAY[to_regclass('public.auth_google_identities') IS NOT NULL,
-                to_regclass('public.auth_google_challenges') IS NOT NULL])
+                to_regclass('public.auth_google_challenges') IS NOT NULL]),
+            (13, ARRAY[to_regclass('public.orders') IS NOT NULL, to_regclass('public.order_items') IS NOT NULL,
+                to_regclass('public.inventory_movements') IS NOT NULL,
+                EXISTS (SELECT FROM pg_constraint WHERE conrelid = to_regclass('public.products')
+                    AND conname = 'uq_products_tenant_id')])
         )
         SELECT version, evidence FROM checks
         UNION ALL
@@ -105,7 +110,8 @@ BEGIN
             to_regclass('public.telegram_outbound_deliveries'), to_regclass('public.auth_accounts'),
             to_regclass('public.auth_sessions'), to_regclass('public.auth_refresh_tokens'),
             to_regclass('public.auth_account_tokens'), to_regclass('public.auth_google_identities'),
-            to_regclass('public.auth_google_challenges')])
+            to_regclass('public.auth_google_challenges'), to_regclass('public.orders'),
+            to_regclass('public.order_items'), to_regclass('public.inventory_movements')])
           AND (NOT c.relrowsecurity OR pg_has_role(app_oid, c.relowner, 'MEMBER')
               OR (c.relname LIKE 'auth_%' AND (has_table_privilege(app_oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE')
                   OR EXISTS (SELECT FROM pg_policy WHERE polrelid = c.oid)))
@@ -114,6 +120,30 @@ BEGIN
                   OR EXISTS (SELECT FROM pg_policy WHERE polrelid = c.oid AND polname <> 'tenant_isolation_policy'))))
     ) THEN
         RAISE EXCEPTION 'El RLS o los permisos de las tablas operativas no coinciden con el esquema piloto.';
+    END IF;
+
+    -- Pedidos e inventario (013): el libro es append-only para la aplicación y la clasificación de artículos
+    -- con pedidos pendientes está protegida por un trigger habilitado.
+    IF prefix >= 13 AND (
+        has_table_privilege(app_oid, to_regclass('public.inventory_movements'), 'UPDATE')
+        OR has_table_privilege(app_oid, to_regclass('public.inventory_movements'), 'DELETE')
+        OR has_table_privilege(app_oid, to_regclass('public.inventory_movements'), 'TRUNCATE')
+        OR NOT has_table_privilege(app_oid, to_regclass('public.inventory_movements'), 'SELECT, INSERT')
+        OR NOT has_table_privilege(app_oid, to_regclass('public.orders'), 'SELECT, INSERT, UPDATE, DELETE')
+        OR NOT has_table_privilege(app_oid, to_regclass('public.order_items'), 'SELECT, INSERT, UPDATE, DELETE')
+    ) THEN
+        RAISE EXCEPTION 'Los permisos de pedidos e inventario no coinciden con la migración 013.';
+    END IF;
+
+    IF prefix >= 13 AND NOT EXISTS (
+        SELECT FROM pg_trigger AS t JOIN pg_proc AS p ON p.oid = t.tgfoid
+        WHERE t.tgrelid = to_regclass('public.products') AND t.tgname = 'trg_products_guard_item_type'
+            AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND p.proname = 'products_guard_item_type' AND p.prosecdef AND p.proowner = to_regrole('akryonix_owner')
+            AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
+                WHERE grantee = 0 AND privilege_type = 'EXECUTE')
+    ) THEN
+        RAISE EXCEPTION 'La protección de clasificación de artículos de la migración 013 no es válida.';
     END IF;
 
     IF prefix >= 7 AND NOT EXISTS (

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actualiza una base piloto inicializada desde el esquema 003 hasta 012.
+# Actualiza una base piloto inicializada desde el esquema 003 hasta 013.
 set -euo pipefail
 
 : "${PGHOST:?Falta PGHOST}"
@@ -17,8 +17,13 @@ files=(
     006_telegram_outbound_deliveries.sql 007_restricted_job_claim.sql
     008_user_and_catalog_alignment.sql 009_authentication_foundation.sql
     010_authentication_sessions.sql 011_authentication_credential_fencing.sql
-    012_google_account_identities.sql
+    012_google_account_identities.sql 013_orders_and_inventory.sql
 )
+# Versión final de la actualización. Solo el ensayo local acepta un valor menor (por ejemplo 12) para
+# comprobar el avance 012 → 013 por separado; el valor debe ser un entero entre 3 y el total de migraciones.
+target="${AKRYONIX_UPGRADE_TARGET:-${#files[@]}}"
+[[ "$target" =~ ^[0-9]+$ ]] && (( target >= 3 && target <= ${#files[@]} )) ||
+    { echo 'AKRYONIX_UPGRADE_TARGET no es válido.' >&2; exit 1; }
 
 # Preparar todo el lote antes de conectarse. No incluye credenciales.
 batch=$(mktemp)
@@ -52,7 +57,7 @@ SQL
     done
     cat "$script_dir/upgrade-check.sql"
     for i in "${!files[@]}"; do
-        (( i >= 3 )) || continue
+        (( i >= 3 && i < target )) || continue
         file="${files[i]}"
         printf '%s\n' "SELECT EXISTS (SELECT FROM public.akryonix_applied_sql WHERE file_name = 'migrations/$file') AS applied \\gset"
         printf '\\if :applied\n\\echo Ya aplicada: %s\n\\else\n\\echo Preparando: %s\n' "$file" "$file"
@@ -70,11 +75,11 @@ SQL
         printf '\\endif\n'
     done
     cat "$script_dir/upgrade-check.sql"
-    cat <<'SQL'
+    sed "s/TARGET_COUNT/$target/" <<'SQL'
 DO $upgrade$
 BEGIN
-    IF (SELECT count(*) FROM public.akryonix_applied_sql WHERE file_name LIKE 'migrations/%') <> 12 THEN
-        RAISE EXCEPTION 'La actualización no alcanzó la versión 012.';
+    IF (SELECT count(*) FROM public.akryonix_applied_sql WHERE file_name LIKE 'migrations/%') <> TARGET_COUNT THEN
+        RAISE EXCEPTION 'La actualización no alcanzó la versión final esperada.';
     END IF;
 END
 $upgrade$;
@@ -82,4 +87,4 @@ SQL
 } > "$batch"
 
 psql -X -w -q --single-transaction --set=ON_ERROR_STOP=1 --file="$batch"
-echo 'Actualización hasta 012 confirmada.'
+printf 'Actualización hasta %03d confirmada.\n' "$target"
